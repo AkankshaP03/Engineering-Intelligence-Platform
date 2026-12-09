@@ -51,16 +51,17 @@ This validates the shared RepoGraph foundation and ChangeGuard workflow without 
 
 ## Current implementation boundary
 
-Implemented now: immutable Repository and Revision domain records, with validation and standard-library unit tests.
+Implemented now: immutable Repository and Revision domain records; a FastAPI local development API; SQLAlchemy persistence; Alembic schema migration; and API integration tests. Revisions are unique within a repository by `(repository_id, commit_sha)`, so retrying the same create request is idempotent. Invalid abbreviated hashes are rejected by request validation before the persistence operation.
 
-Not implemented: API, database, ingestion, parsing, graph relationships, retrieval, LLM calls, ChangeGuard, RootCause, authentication, or deployment.
+The default database uses SQLite for local development and tests. `DATABASE_URL` can select PostgreSQL. The API has no authentication or authorization yet, so it must stay bound to loopback.
 
-## Open decisions
+Not implemented: repository ingestion, parsing, graph relationships, retrieval, LLM calls, ChangeGuard, RootCause, authentication/authorization, or deployment.
 
-- First supported programming language.
-- HTTP framework and API contract.
-- Persistence schema and migration tool.
-- Parser strategy and relationship confidence model.
-- Retrieval/vector-store choice after baseline measurement.
-- Local or hosted model adapter.
-- Background processing after indexing latency is measured.
+## Initial technology choices
+
+- FastAPI and Pydantic define and validate the HTTP contract.
+- SQLAlchemy maps domain records into relational persistence; Alembic owns schema changes.
+- SQLite provides a zero-service local default; PostgreSQL is configurable for deployment.
+- Tests use in-memory SQLite and exercise the HTTP layer through FastAPI's test client.
+
+These choices keep the first persistence slice easy to run while preserving a migration path to PostgreSQL. A dedicated vector store, graph database, task queue, and distributed services are deferred until product behavior requires them.

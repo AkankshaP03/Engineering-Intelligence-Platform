@@ -18,3 +18,6 @@ dist/
 
 # macOS metadata
 .DS_Store
+# Local development database files
+*.db
+*.sqlite3
