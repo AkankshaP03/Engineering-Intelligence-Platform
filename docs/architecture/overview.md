@@ -55,9 +55,11 @@ Implemented now: immutable Repository and Revision domain records; a FastAPI loc
 
 The shared ingestion package can create bounded, deterministic in-memory snapshots from a selected local directory. It filters by a source/text suffix allowlist, skips symlinks and common generated directories, excludes several known secret-like filenames, caps included files and traversed entries, and computes per-file and whole-snapshot SHA-256 digests. It does not persist content or connect the snapshot to a Git `Revision` yet.
 
+The Python parser consumes snapshot bytes and extracts module names, class/function declarations, qualified names, imports, and source line ranges. A syntax or encoding error in one file becomes a diagnostic; other modules continue parsing. Parsing is currently limited to `.py` and `.pyi` and does not create revision-bound symbols or dependency edges.
+
 The default database uses SQLite for local development and tests. `DATABASE_URL` can select PostgreSQL. The API has no authentication or authorization yet, so it must stay bound to loopback.
 
-Not implemented: repository ingestion through the API, `.gitignore` interpretation, commit-pinned snapshots, parsing, graph relationships, retrieval, LLM calls, ChangeGuard, RootCause, authentication/authorization, or deployment. The in-process snapshotter is not a security boundary against concurrent local filesystem mutation and its filename exclusions do not detect secrets embedded in ordinary source files.
+Not implemented: repository ingestion through the API, `.gitignore` interpretation, commit-pinned snapshots, graph relationships, retrieval, LLM calls, ChangeGuard, RootCause, authentication/authorization, or deployment. The in-process snapshotter is not a security boundary against concurrent local filesystem mutation and its filename exclusions do not detect secrets embedded in ordinary source files.
 
 ## Initial technology choices
 
