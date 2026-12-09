@@ -19,9 +19,10 @@ Implemented:
 - SQLAlchemy persistence, with idempotent revision creation keyed by repository and full commit hash.
 - An Alembic migration for the initial relational schema.
 - Safe local repository snapshots with sorted relative paths, SHA-256 identities, symlink skipping, allowlisted file types, and explicit resource limits.
+- Python AST parsing for `.py` and `.pyi` snapshot files, including modules, classes, functions, imports, source lines, and per-file syntax diagnostics.
 - Integration tests using isolated SQLite databases.
 
-Not implemented yet: authentication/authorization, parsing, code graph, retrieval, LLM integration, PR analysis, incident ingestion, or deployment. Snapshot ingestion is currently an in-process library operation: it does not persist files, honor `.gitignore`, or bind a snapshot to a Git revision. The API is a local development API and must not be exposed to a network before access control is added.
+Not implemented yet: authentication/authorization, code graph, retrieval, LLM integration, PR analysis, incident ingestion, or deployment. Snapshot ingestion and parsing are in-process library operations: they do not persist files, honor `.gitignore`, or bind results to a Git revision. The API is a local development API and must not be exposed to a network before access control is added.
 
 ## Requirements and local setup
 
@@ -55,6 +56,6 @@ See the [architecture overview](docs/architecture/overview.md), [ADRs](docs/adr/
 
 ## Development status
 
-The current work is the shared repository/revision domain foundation. The first end-to-end product slice is a deterministic ChangeGuard report that maps a pull request diff to affected code and tests using RepoGraph evidence.
+The shared domain, repository/revision API and persistence, bounded snapshot ingestion, and initial Python AST parser are implemented. The next foundation step is to connect parsed records to an explicit repository revision and build typed graph relationships; the first end-to-end workflow remains a deterministic ChangeGuard report over that evidence.
 
 The reference repository is for study and comparison only; it is not this project's codebase.
