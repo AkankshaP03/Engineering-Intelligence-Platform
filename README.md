@@ -18,9 +18,10 @@ Implemented:
 - FastAPI endpoints to create/read repositories and revisions.
 - SQLAlchemy persistence, with idempotent revision creation keyed by repository and full commit hash.
 - An Alembic migration for the initial relational schema.
+- Safe local repository snapshots with sorted relative paths, SHA-256 identities, symlink skipping, allowlisted file types, and explicit resource limits.
 - Integration tests using isolated SQLite databases.
 
-Not implemented yet: authentication/authorization, repository ingestion, parsers, code graph, retrieval, LLM integration, PR analysis, incident ingestion, or deployment. The API is a local development API and must not be exposed to a network before access control is added.
+Not implemented yet: authentication/authorization, parsing, code graph, retrieval, LLM integration, PR analysis, incident ingestion, or deployment. Snapshot ingestion is currently an in-process library operation: it does not persist files, honor `.gitignore`, or bind a snapshot to a Git revision. The API is a local development API and must not be exposed to a network before access control is added.
 
 ## Requirements and local setup
 
@@ -44,6 +45,7 @@ Interactive API documentation is available at `http://127.0.0.1:8000/docs` while
     PYTHONPATH=src .venv/bin/python -m pytest -q
 
 The API/persistence tests use SQLite in memory and do not require a running PostgreSQL server.
+The ingestion tests use temporary fixture directories and do not read the reference repository.
 
 ## Architecture direction
 
