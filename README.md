@@ -14,21 +14,36 @@ These workflows share repository/revision identity, code evidence, relationships
 
 Implemented:
 
-- Immutable Repository and Revision domain records.
-- Generated repository UUIDs and validation for names.
-- Full Git SHA-1 and SHA-256 revision identifier validation.
-- Timezone-aware timestamps.
-- Standard-library unit tests for the domain invariants.
+- Immutable Repository and Revision domain records with UUID and full Git SHA validation.
+- FastAPI endpoints to create/read repositories and revisions.
+- SQLAlchemy persistence, with idempotent revision creation keyed by repository and full commit hash.
+- An Alembic migration for the initial relational schema.
+- Integration tests using isolated SQLite databases.
 
-Not implemented yet: HTTP API, persistence, repository ingestion, parsers, code graph, retrieval, LLM integration, PR analysis, incident ingestion, authentication, and deployment.
+Not implemented yet: authentication/authorization, repository ingestion, parsers, code graph, retrieval, LLM integration, PR analysis, incident ingestion, or deployment. The API is a local development API and must not be exposed to a network before access control is added.
 
-## Run the current tests
+## Requirements and local setup
 
-Python 3.9 or newer is needed for the current standard-library code.
+Use Python 3.14.7 (recorded in `.python-version`). Create an isolated environment and install the pinned packages:
 
-    PYTHONPATH=src python3 -m unittest discover -s tests -v
+    python3.14 -m venv .venv
+    .venv/bin/python -m pip install -r requirements.txt
 
-No third-party dependencies are required for the current domain model and tests.
+The default database is a local SQLite file. Set `DATABASE_URL` to a PostgreSQL URL when using PostgreSQL. Apply schema migrations with:
+
+    PYTHONPATH=src .venv/bin/alembic upgrade head
+
+Run the API bound to loopback only:
+
+    PYTHONPATH=src .venv/bin/uvicorn engineering_intelligence.api.app:app --host 127.0.0.1 --port 8000
+
+Interactive API documentation is available at `http://127.0.0.1:8000/docs` while the local server is running.
+
+## Run checks
+
+    PYTHONPATH=src .venv/bin/python -m pytest -q
+
+The API/persistence tests use SQLite in memory and do not require a running PostgreSQL server.
 
 ## Architecture direction
 

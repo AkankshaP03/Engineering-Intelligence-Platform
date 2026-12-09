@@ -1,12 +1,12 @@
 # Learning and Implementation Roadmap
 
-Each stage should include focused tests, documentation that matches actual behavior, a reviewed diff, and a suggested commit message. Ask for approval before creating a local commit; the user pushes manually. At major concept boundaries, pause for the user's understanding check.
+Each stage should include focused tests, documentation that matches actual behavior, a reviewed diff, and a suggested commit message. Ask for approval before creating a local commit; the user pushes manually. At major concept boundaries, pause for the user's understanding check. Stage 1b is implemented in the current working tree and awaits verified checks and review.
 
 | Stage | Concepts | Expected outcome | Definition of done |
 |---|---|---|---|
 | 0. Project baseline | Git boundaries, scope, modular monolith, ADRs | README, skill, architecture and roadmap docs | Docs reviewed; status accurately distinguishes implemented and planned work |
 | 1a. Shared domain | Repository/revision identity, invariants, immutability | Repository and Revision domain records | Domain tests cover valid/invalid IDs, names, and timestamps |
-| 1b. API and persistence | FastAPI, request schemas, SQLAlchemy, migrations | Repository/revision API and persistence adapter | API can create and retrieve records; integration tests pass |
+| 1b. API and persistence | FastAPI, Pydantic, SQLAlchemy, Alembic, idempotency | Repository/revision API and persistence adapter | API create/read flows and migration are verified; integration tests pass |
 | 2. Safe ingestion | File filtering, symlinks, deterministic snapshots | Fixture-based repository ingestion | Tests prove filesystem scope and repeatability |
 | 3. Parsing | AST/tree-sitter, symbols, source ranges, provenance | One language parser | Golden fixtures produce stable symbols and locations |
 | 4. Shared code graph | Typed relationships, traversal, confidence | Revision-aware code evidence | Relationship evidence and uncertainty are visible |
