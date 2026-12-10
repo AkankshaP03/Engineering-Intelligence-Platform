@@ -317,6 +317,8 @@ def _test_call_candidates(
             if module is None:
                 continue
             for call in module.test_calls:
+                if call.is_shadowed:
+                    continue
                 if edge.source_scope is not None and edge.source_scope != call.scope:
                     continue
                 imported_name = matching_imports.get(call.called_name)
@@ -366,6 +368,8 @@ def _one_hop_test_call_paths(
         if not _is_test_module(test_module.path):
             continue
         for test_call in test_module.test_calls:
+            if test_call.is_shadowed:
+                continue
             for test_import in imports_by_source.get(test_module.path, []):
                 if (
                     _is_test_module(test_import.target_path or "")
@@ -389,6 +393,8 @@ def _one_hop_test_call_paths(
                     continue
 
                 for helper_call in intermediate.imported_calls:
+                    if helper_call.is_shadowed:
+                        continue
                     if helper_call.scope != imported_intermediate:
                         continue
                     for changed_import in imports_by_source.get(intermediate.path, []):
