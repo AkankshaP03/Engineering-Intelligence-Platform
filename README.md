@@ -17,6 +17,7 @@ Implemented:
 - Immutable Repository and Revision domain records with UUID and full Git SHA validation.
 - FastAPI endpoints to create/read repositories and revisions.
 - Bearer-token authentication for repository/revision endpoints with per-principal ownership checks; missing token configuration fails closed.
+- An authenticated RepoGraph endpoint that verifies a registered commit against a server-managed local checkout, parses Python, builds its import graph, and returns a bounded summary.
 - SQLAlchemy persistence, with idempotent revision creation keyed by repository and full commit hash.
 - An Alembic migration for the initial relational schema.
 - Safe local repository snapshots with sorted relative paths, SHA-256 identities, symlink skipping, allowlisted file types, and explicit resource limits.
@@ -29,7 +30,7 @@ Implemented:
 - An in-memory RootCause investigation baseline that ranks earlier same-repository incidents by transparent lexical overlap and lists pre-incident deployment candidates with supporting event IDs.
 - Integration tests using isolated SQLite databases.
 
-Not implemented yet: authorization for ingestion/workers/retrieval/caches/integrations, graph persistence, call relationships, GitHub PR integration, dense/hybrid retrieval, reranking, a model provider, vendor-specific log/CI/deployment ingestion, historical incident persistence/retrieval, causal root-cause analysis, or deployment. Revision persistence reads and writes enforce repository ownership as defense in depth; the other analysis workflows remain in-process operations without owner-aware API boundaries. Snapshot ingestion, parsing, import graph construction, impact comparison, BM25 search, answer context assembly, and RootCause investigation do not persist source or graph data. Similar-incident ranking is a lexical heuristic; deployment hypotheses are candidate leads, not causal conclusions. Citation validation checks source IDs, not whether a source entails each answer claim. Keep the API bound to loopback until every applicable access boundary is protected.
+Not implemented yet: authorization for background workers, retrieval, caches, MCP, and integrations; graph persistence; call relationships; GitHub PR integration; dense/hybrid retrieval; reranking; a model provider; vendor-specific log/CI/deployment ingestion; historical incident persistence/retrieval; causal root-cause analysis; or deployment. Revision persistence reads and writes enforce repository ownership as defense in depth. The graph analysis endpoint is synchronous and returns only summary metadata; the graph is not retained after the request. Snapshot ingestion, parsing, import graph construction, impact comparison, BM25 search, answer context assembly, and RootCause investigation otherwise do not persist source or graph data. Similar-incident ranking is a lexical heuristic; deployment hypotheses are candidate leads, not causal conclusions. Citation validation checks source IDs, not whether a source entails each answer claim. Keep the API bound to loopback until every applicable access boundary is protected.
 
 ## Requirements and local setup
 
@@ -43,6 +44,8 @@ The default database is a local SQLite file. Set `DATABASE_URL` to a PostgreSQL 
     PYTHONPATH=src .venv/bin/alembic upgrade head
 
 Configure `EIP_API_TOKENS` as a JSON object mapping high-entropy bearer tokens (at least 32 characters) to principal UUIDs before using repository/revision endpoints. Generate tokens locally (for example, with Python's `secrets.token_urlsafe(48)`) and keep this setting out of source control and logs. With no token configured, protected routes return `503`; an invalid or missing token returns `401`. Existing repositories receive a nullable owner during migration and remain inaccessible through the API until explicitly assigned to a principal.
+
+To use the graph analysis endpoint, set `EIP_REPOSITORY_CHECKOUT_ROOT` to a trusted local directory. Place each checkout under a child directory named for its repository UUID, for example `<checkout-root>/<repository-uuid>`. Register the checkout's full commit SHA as a revision before calling `POST /repositories/{repository_id}/revisions/{commit_sha}/graph`. The endpoint does not accept a filesystem path from the caller; it checks ownership, verifies the checkout HEAD and included file bytes against the registered commit, then returns counts and a snapshot digest. It reads no source from unregistered or cross-owner revisions. Graph data remains in memory only for the duration of the request.
 
 Run the API bound to loopback only:
 
