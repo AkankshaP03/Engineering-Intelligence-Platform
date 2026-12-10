@@ -45,3 +45,11 @@ Three new API tests cover unauthenticated/invalid tokens, fail-closed behavior w
 **Scenario: a principal guesses a valid repository UUID and requests a revision. What happens?** The API first scopes the repository lookup by principal. If ownership does not match, it returns 404 before reading or writing revision data.
 
 **Implementation challenge: what must change before adding authenticated ingestion jobs?** Carry the principal/owner through job creation and execution, re-check authorization when a worker loads the repository, scope every cache and retrieval key by owner/repository/revision, and test that forged job IDs cannot cross owners.
+
+## Stage 9b: persistence authorization boundary
+
+Revision persistence now receives the principal's owner UUID. `create_revision` checks ownership before looking up or inserting a revision; `get_revision` joins through the parent repository and includes the owner predicate in its query. Both helpers require an owner argument, so callers cannot accidentally use these revision operations without specifying the principal context.
+
+This duplicates route-level checks intentionally. The route check gives HTTP callers a consistent 404 for unknown or inaccessible repositories. The persistence check protects the data boundary if a future route omits that pre-check. An unauthorized create returns no result and inserts no row; an unauthorized read returns no record.
+
+One focused regression test covers unauthorized create/read and confirms that authorized creation and retrieval still work. The full suite passes with 61 tests and 9 subtests. This protects repository/revision persistence only; ingestion, workers, retrieval, caches, and integrations still need explicit owner-aware boundaries before they are exposed.
