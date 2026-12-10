@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session, sessionmaker
 
 from engineering_intelligence.api.security import (
@@ -13,14 +13,24 @@ from engineering_intelligence.api.security import (
     authentication_dependency,
 )
 from engineering_intelligence.api.schemas import (
+    ChangeImpactRequest,
+    ChangeImpactResponse,
     GraphAnalysisResponse,
+    ImportImpactResponse,
+    ModuleChangeResponse,
     RepositoryCreate,
     RepositoryResponse,
     RevisionCreate,
     RevisionResponse,
+    SymbolChangeResponse,
 )
 from engineering_intelligence.domain.repositories import Repository, Revision
-from engineering_intelligence.graph import CodeGraph, build_import_graph
+from engineering_intelligence.graph import (
+    CodeGraph,
+    ImpactAnalysisError,
+    build_import_graph,
+    compare_graphs,
+)
 from engineering_intelligence.ingestion import (
     IngestionError,
     IngestionLimitExceeded,
@@ -313,6 +323,112 @@ def create_app(
                 detail="Revision not found",
             )
         return _graph_analysis_response(graph)
+
+    @app.post(
+        "/repositories/{repository_id}/change-impact",
+        response_model=ChangeImpactResponse,
+        tags=["changeguard"],
+    )
+    def analyze_change_impact(
+        repository_id: UUID,
+        payload: ChangeImpactRequest,
+        limit: int = Query(default=100, ge=1, le=200),
+        principal: AuthenticatedPrincipal = Depends(require_principal),
+        session: Session = Depends(get_session),
+    ):
+        repository = get_repository(session, repository_id, owner_id=principal.owner_id)
+        if repository is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Repository not found",
+            )
+
+        try:
+            base_revision = Revision(
+                repository_id=repository_id,
+                commit_sha=payload.base_commit_sha,
+            )
+            head_revision = Revision(
+                repository_id=repository_id,
+                commit_sha=payload.head_commit_sha,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Full commit SHAs are required",
+            ) from exc
+
+        base_registered = get_revision(
+            session,
+            repository_id,
+            base_revision.commit_sha,
+            owner_id=principal.owner_id,
+        )
+        head_registered = get_revision(
+            session,
+            repository_id,
+            head_revision.commit_sha,
+            owner_id=principal.owner_id,
+        )
+        if base_registered is None or head_registered is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Revision not found",
+            )
+
+        base_graph = get_code_graph(
+            session,
+            repository_id,
+            base_registered.commit_sha,
+            owner_id=principal.owner_id,
+        )
+        head_graph = get_code_graph(
+            session,
+            repository_id,
+            head_registered.commit_sha,
+            owner_id=principal.owner_id,
+        )
+        if base_graph is None or head_graph is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Graph index not found for one or both revisions",
+            )
+
+        try:
+            report = compare_graphs(base_graph, head_graph)
+        except ImpactAnalysisError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Stored graphs cannot be compared",
+            ) from exc
+
+        return ChangeImpactResponse(
+            repository_id=report.repository_id,
+            base_commit_sha=report.base_commit_sha,
+            head_commit_sha=report.head_commit_sha,
+            base_snapshot_sha256=base_graph.snapshot_sha256,
+            head_snapshot_sha256=head_graph.snapshot_sha256,
+            changed_module_count=len(report.changed_modules),
+            changed_symbol_count=len(report.changed_symbols),
+            import_impact_count=len(report.import_impacts),
+            changed_modules=[
+                ModuleChangeResponse.model_validate(change, from_attributes=True)
+                for change in report.changed_modules[:limit]
+            ],
+            changed_symbols=[
+                SymbolChangeResponse.model_validate(change, from_attributes=True)
+                for change in report.changed_symbols[:limit]
+            ],
+            import_impacts=[
+                ImportImpactResponse.model_validate(impact, from_attributes=True)
+                for impact in report.import_impacts[:limit]
+            ],
+            truncated=(
+                len(report.changed_modules) > limit
+                or len(report.changed_symbols) > limit
+                or len(report.import_impacts) > limit
+            ),
+        )
 
     return app
 
