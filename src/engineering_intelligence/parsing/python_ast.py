@@ -1,6 +1,7 @@
 """Extract Python module, symbol, import, and source-range facts with ``ast``."""
 
 import ast
+import hashlib
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Literal
@@ -19,6 +20,7 @@ class ParsedSymbol:
     start_line: int
     end_line: int
     is_async: bool = False
+    ast_sha256: str = ""
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,7 @@ class ParsedModule:
     end_line: int
     symbols: tuple[ParsedSymbol, ...]
     imports: tuple[ImportReference, ...]
+    source_sha256: str
 
 
 @dataclass(frozen=True)
@@ -116,6 +119,9 @@ class _PythonFactsVisitor(ast.NodeVisitor):
                 start_line=_start_line(node),
                 end_line=_end_line(node),
                 is_async=is_async,
+                ast_sha256=hashlib.sha256(
+                    ast.dump(node, include_attributes=False).encode("utf-8")
+                ).hexdigest(),
             )
         )
 
@@ -191,6 +197,7 @@ def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, Parse
             end_line=line_count,
             symbols=tuple(visitor.symbols),
             imports=tuple(visitor.imports),
+            source_sha256=hashlib.sha256(content).hexdigest(),
         ),
         None,
     )
