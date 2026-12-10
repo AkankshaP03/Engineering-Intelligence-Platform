@@ -17,6 +17,13 @@
       "expected_candidate_paths": {
         "module": ["tests/test_alias.py", "tests/test_shadow.py"],
         "symbol": ["tests/test_alias.py", "tests/test_shadow.py"],
+        "direct_call": ["tests/test_alias.py"],
+        "one_hop": [],
+        "combined": ["tests/test_alias.py"]
+      },
+      "stage17_baseline_candidate_paths": {
+        "module": ["tests/test_alias.py", "tests/test_shadow.py"],
+        "symbol": ["tests/test_alias.py", "tests/test_shadow.py"],
         "direct_call": ["tests/test_alias.py", "tests/test_shadow.py"],
         "one_hop": [],
         "combined": ["tests/test_alias.py", "tests/test_shadow.py"]
@@ -38,6 +45,13 @@
       },
       "relevant_test_paths": ["tests/test_submit.py"],
       "expected_candidate_paths": {
+        "module": [],
+        "symbol": [],
+        "direct_call": [],
+        "one_hop": [],
+        "combined": []
+      },
+      "stage17_baseline_candidate_paths": {
         "module": [],
         "symbol": [],
         "direct_call": [],

@@ -32,4 +32,14 @@ These are measurements on nine synthetic test modules. The local-shadowing case 
 
 The evaluation test asserts expected paths per repository before aggregating counts and metrics. The complete suite result is recorded in the Stage 17 row of `docs/roadmap.md`.
 
+## Stage 18: local function binding filter
+
+The shadowed-name false positive came from treating every matching call spelling as the imported function. The parser now collects conservative bindings within each named function scope: arguments, assignment targets, and nested declarations. It marks a call as shadowed when its spelling is bound locally. ChangeGuard skips those calls for direct test-call and one-intermediate path evidence, while retaining module and import evidence.
+
+The nine-test corpus still yields module P=0.40/R=0.50 and changed-symbol import P=0.50/R=0.50. Direct-call results become TP=2, FP=0, FN=2 (P=1.00, R=0.50, F1=0.67); one-hop remains TP=1, FP=0, FN=3 (P=1.00, R=0.25, F1=0.40); combined direct-call and one-hop becomes TP=3, FP=0, FN=1 (P=1.00, R=0.75, F1=0.86). The evaluation also asserts the saved Stage 17 candidate sets and metrics, so the comparison is reproducible.
+
+This is intentionally partial static binding analysis. It does not implement Python's full symbol table rules, closure resolution, dynamic attribute calls, or runtime execution. The improvement is limited to this synthetic fixture; the two-intermediate path remains missed.
+
+Focused parser/evaluation checks: 9 passed and 8 subtests passed. Full suite: 77 passed and 17 subtests passed.
+
 Before increasing path depth, grow the corpus with independently labeled repositories and test cases for aliases, shadowing, helper functions, class methods, and ambiguous imports. Compare recall gains with new false positives and analysis cost. Keep any future call-depth or runtime-coverage signal separate from current static evidence.

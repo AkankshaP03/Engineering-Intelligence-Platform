@@ -40,6 +40,29 @@ class PythonParserTests(unittest.TestCase):
                 ("execute", 8, "ordinary_function"),
             ],
         )
+        self.assertEqual(
+            [call.is_shadowed for call in module.test_calls], [False, True]
+        )
+
+    def test_marks_function_arguments_and_assignments_as_shadowing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            test_path = root / "tests" / "test_shadowing.py"
+            test_path.parent.mkdir()
+            test_path.write_text(
+                "from service import run\n"
+                "def test_argument(run):\n"
+                "    run()\n"
+                "def test_assignment():\n"
+                "    run()\n"
+                "    run = lambda: None\n",
+                encoding="utf-8",
+            )
+
+            modules = parse_snapshot(snapshot_repository(root)).modules
+
+        calls = [call for module in modules for call in module.test_calls]
+        self.assertEqual([call.is_shadowed for call in calls], [True, True])
 
     def test_extracts_modules_nested_symbols_decorators_and_async_functions(self):
         with tempfile.TemporaryDirectory() as directory:

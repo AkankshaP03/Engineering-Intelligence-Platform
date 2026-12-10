@@ -49,6 +49,7 @@ class CallReference:
     called_name: str
     line: int
     scope: str
+    is_shadowed: bool = False
 
 
 @dataclass(frozen=True)
@@ -203,6 +204,65 @@ class _PythonFactsVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
 
+class _FunctionBindingsVisitor(ast.NodeVisitor):
+    """Collect conservative local bindings per function scope."""
+
+    def __init__(self) -> None:
+        self.scope_parts: list[str] = []
+        self.function_scopes: list[str] = []
+        self.bindings: dict[str, set[str]] = {}
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        if self.function_scopes:
+            self.bindings[self.function_scopes[-1]].add(node.name)
+        self.scope_parts.append(node.name)
+        previous_functions = self.function_scopes
+        self.function_scopes = []
+        self.generic_visit(node)
+        self.function_scopes = previous_functions
+        self.scope_parts.pop()
+
+    def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        if self.function_scopes:
+            self.bindings[self.function_scopes[-1]].add(node.name)
+        self.scope_parts.append(node.name)
+        scope = ".".join(self.scope_parts)
+        self.function_scopes.append(scope)
+        local_names = self.bindings.setdefault(scope, set())
+        arguments = node.args
+        local_names.update(
+            argument.arg
+            for argument in (
+                *arguments.posonlyargs,
+                *arguments.args,
+                *arguments.kwonlyargs,
+            )
+        )
+        if arguments.vararg is not None:
+            local_names.add(arguments.vararg.arg)
+        if arguments.kwarg is not None:
+            local_names.add(arguments.kwarg.arg)
+        for statement in node.body:
+            self.visit(statement)
+        self.function_scopes.pop()
+        self.scope_parts.pop()
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._visit_function(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._visit_function(node)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if self.function_scopes and isinstance(node.ctx, ast.Store):
+            self.bindings[self.function_scopes[-1]].add(node.id)
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        # Lambda parameters and bodies have their own lexical scope. The call
+        # matcher does not resolve that scope, so do not fold it into a parent.
+        return
+
+
 def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, ParseDiagnostic | None]:
     try:
         tree = ast.parse(content, filename=path, mode="exec", type_comments=True)
@@ -223,16 +283,35 @@ def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, Parse
 
     visitor = _PythonFactsVisitor(collect_test_calls=_is_test_module(path))
     visitor.visit(tree)
+    binding_visitor = _FunctionBindingsVisitor()
+    binding_visitor.visit(tree)
+
+    def annotate_shadowing(call: CallReference) -> CallReference:
+        return CallReference(
+            called_name=call.called_name,
+            line=call.line,
+            scope=call.scope,
+            is_shadowed=call.called_name
+            in binding_visitor.bindings.get(call.scope, set()),
+        )
+
     visitor.symbols.sort(key=lambda item: (item.start_line, item.end_line, item.qualified_name))
     visitor.imports.sort(key=lambda item: (item.line, item.scope or ""))
-    visitor.test_calls.sort(key=lambda item: (item.line, item.scope, item.called_name))
+    test_calls = tuple(
+        annotate_shadowing(call)
+        for call in sorted(
+            visitor.test_calls,
+            key=lambda item: (item.line, item.scope, item.called_name),
+        )
+    )
     imported_bindings = {
         (item.alias or item.name, import_ref.scope)
         for import_ref in visitor.imports
         for item in import_ref.names
     }
     imported_calls = tuple(
-        sorted(
+        annotate_shadowing(call)
+        for call in sorted(
             (
                 call
                 for call in visitor.name_calls
@@ -252,7 +331,7 @@ def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, Parse
             symbols=tuple(visitor.symbols),
             imports=tuple(visitor.imports),
             source_sha256=hashlib.sha256(content).hexdigest(),
-            test_calls=tuple(visitor.test_calls),
+            test_calls=test_calls,
             imported_calls=imported_calls,
         ),
         None,
