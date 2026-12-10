@@ -23,6 +23,7 @@ from engineering_intelligence.api.schemas import (
     RevisionCreate,
     RevisionResponse,
     SymbolChangeResponse,
+    TestImpactResponse,
 )
 from engineering_intelligence.domain.repositories import Repository, Revision
 from engineering_intelligence.graph import (
@@ -411,6 +412,7 @@ def create_app(
             changed_module_count=len(report.changed_modules),
             changed_symbol_count=len(report.changed_symbols),
             import_impact_count=len(report.import_impacts),
+            test_candidate_count=len(report.test_candidates),
             changed_modules=[
                 ModuleChangeResponse.model_validate(change, from_attributes=True)
                 for change in report.changed_modules[:limit]
@@ -423,10 +425,15 @@ def create_app(
                 ImportImpactResponse.model_validate(impact, from_attributes=True)
                 for impact in report.import_impacts[:limit]
             ],
+            test_candidates=[
+                TestImpactResponse.model_validate(candidate, from_attributes=True)
+                for candidate in report.test_candidates[:limit]
+            ],
             truncated=(
                 len(report.changed_modules) > limit
                 or len(report.changed_symbols) > limit
                 or len(report.import_impacts) > limit
+                or len(report.test_candidates) > limit
             ),
         )
 
