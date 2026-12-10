@@ -20,9 +20,10 @@ Implemented:
 - An Alembic migration for the initial relational schema.
 - Safe local repository snapshots with sorted relative paths, SHA-256 identities, symlink skipping, allowlisted file types, and explicit resource limits.
 - Python AST parsing for `.py` and `.pyi` snapshot files, including modules, classes, functions, imports, source lines, and per-file syntax diagnostics.
+- Commit-bound snapshots that verify the selected Git HEAD, source paths, and blob hashes; revision-scoped Python module graphs with resolved, missing, ambiguous, and invalid-relative import statuses.
 - Integration tests using isolated SQLite databases.
 
-Not implemented yet: authentication/authorization, code graph, retrieval, LLM integration, PR analysis, incident ingestion, or deployment. Snapshot ingestion and parsing are in-process library operations: they do not persist files, honor `.gitignore`, or bind results to a Git revision. The API is a local development API and must not be exposed to a network before access control is added.
+Not implemented yet: authentication/authorization, graph persistence, call relationships, retrieval, LLM integration, PR analysis, incident ingestion, or deployment. Snapshot ingestion, parsing, and import graph construction are in-process operations and do not persist source or graph data. The API is a local development API and must not be exposed to a network before access control is added.
 
 ## Requirements and local setup
 
@@ -56,6 +57,6 @@ See the [architecture overview](docs/architecture/overview.md), [ADRs](docs/adr/
 
 ## Development status
 
-The shared domain, repository/revision API and persistence, bounded snapshot ingestion, and initial Python AST parser are implemented. The next foundation step is to connect parsed records to an explicit repository revision and build typed graph relationships; the first end-to-end workflow remains a deterministic ChangeGuard report over that evidence.
+The shared domain, repository/revision API and persistence, bounded snapshot ingestion, Python AST parser, and initial revision-aware import graph are implemented. The next step is to persist revision-scoped code evidence and extend graph relationships carefully; the first end-to-end workflow remains a deterministic ChangeGuard report over that evidence.
 
 The reference repository is for study and comparison only; it is not this project's codebase.

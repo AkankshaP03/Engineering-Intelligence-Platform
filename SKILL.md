@@ -32,8 +32,8 @@ Use these instructions when planning or implementing RepoGraph AI, RootCause AI,
 | 1a. Shared domain | Repository/revision identity and invariants | Domain records | 10 / 0 | Full SHA and timezone-aware validation | Committed/pushed in `97d7b78` |
 | 1b. API and persistence | FastAPI, SQLAlchemy, migrations, idempotency | Repository/revision endpoints and schema | 7 added pass / 0 fail; 17 cumulative + 9 subtests | Correct create/retry status and hash validation | Committed by user in `1674b50` |
 | 2. Safe ingestion | Bounded deterministic local snapshots | Snapshot with paths, bytes, and SHA-256 digests | 7 added pass / 0 fail; 24 cumulative + 9 subtests | Added filters, symlink skipping, resource limits | Committed/pushed by user in `90f10c0` |
-| 3. Python AST parsing | Modules, symbols, imports, source locations | Deterministic parse records and per-file diagnostics | 4 added pass / 0 fail; 28 cumulative + 9 subtests | No failing cases in current fixtures | Current working milestone; supports `.py` and `.pyi` |
-| 4. Shared code graph | Typed relationships, traversal, provenance | Revision-aware graph evidence | Not run | Not started | Depends on revision-binding design |
+| 3. Python AST parsing | Modules, symbols, imports, source locations | Deterministic parse records and per-file diagnostics | 4 added pass / 0 fail; 28 cumulative + 9 subtests | No failing cases in current fixtures | Pushed by user in `88a4822`; supports `.py` and `.pyi` |
+| 4. Revision-aware import graph | Commit-bound snapshots and local import resolution | Revision-scoped module nodes and typed import edges | 8 added pass / 0 fail; 36 cumulative + 9 subtests | Corrected cross-repository/second-commit fixtures; implementation rejects mismatched content | Current working milestone; no call graph or persistence |
 | 5. ChangeGuard slice | Diffs, changed symbols, callers, tests, APIs, docs | Deterministic PR impact report | Not run | Not started | Verify with a fixture PR and expected impact paths |
 | 6. Retrieval baseline | BM25, tokenization, ranking metrics | Reproducible lexical baseline | Not run | Not started | Create labeled queries and expected source evidence |
 | 7. RepoGraph Q&A | Context construction, citations, provider boundary | Source-grounded answers | Not run | Not started | Add after retrieval and citation checks exist |
@@ -74,4 +74,4 @@ Update the current stage row in both files at each milestone. Keep test counts s
 
 ## Current state
 
-The current code includes Repository and Revision domain records, a local development API, SQLAlchemy persistence with Alembic migrations, a bounded in-memory repository snapshotter, and a Python AST parser. Keep implementation claims tied to verified behavior. Snapshots and parse results are not persisted or bound to Git revisions; `.gitignore` is not interpreted. Authentication/authorization and product workflows are not implemented yet.
+The current code includes Repository and Revision domain records, a local development API, SQLAlchemy persistence with Alembic migrations, bounded snapshots, a Python AST parser, and revision-aware import graphs. Keep implementation claims tied to verified behavior. Code graph data is not persisted; call edges and product workflows are not implemented. Authentication/authorization remain future work.

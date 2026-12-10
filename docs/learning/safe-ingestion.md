@@ -40,7 +40,7 @@ If traversal, reading, or a size limit fails, the function raises an `IngestionE
 - This is a filename policy, not secret detection. A secret embedded in a normal source file can still be read into memory; never send snapshot content to a hosted model without a separate redaction and consent decision.
 - `.gitignore` patterns are not interpreted yet. Add that only with explicit, deterministic semantics and tests for negation, nested files, and directory patterns.
 - Symlinks are skipped, including links that remain inside the repository. Supporting internal links would require a documented policy and cycle/containment tests.
-- The snapshot is not tied to a Git commit and is not persisted. A later stage must connect its contents to an immutable `Revision` before using the data for citations or change impact.
+- `snapshot_repository()` reads the current workspace and is not itself tied to a Git commit. Stage 4 adds `snapshot_git_revision()` to verify the selected Git HEAD, included paths, and blob hashes before passing a snapshot to revision-aware parsing and graph construction. Neither snapshot nor graph content is persisted yet.
 - The suffix allowlist is intentionally finite. Files outside it are ignored even when they contain useful text.
 
 ## Verification

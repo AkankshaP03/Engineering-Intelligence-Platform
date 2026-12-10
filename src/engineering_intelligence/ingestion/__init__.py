@@ -9,13 +9,21 @@ from engineering_intelligence.ingestion.snapshot import (
     RepositorySnapshot,
     snapshot_repository,
 )
+from engineering_intelligence.ingestion.revision import (
+    GitOperationError,
+    RevisionCheckoutMismatch,
+    snapshot_git_revision,
+)
 
 __all__ = [
     "FileSnapshot",
+    "GitOperationError",
     "IngestionError",
     "IngestionLimitExceeded",
     "IngestionLimits",
     "InvalidRepositoryRoot",
     "RepositorySnapshot",
+    "RevisionCheckoutMismatch",
     "snapshot_repository",
+    "snapshot_git_revision",
 ]
