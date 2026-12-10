@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, String, Uuid
+from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, JSON, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
@@ -68,3 +68,24 @@ class RevisionRow(Base):
     )
     commit_sha: Mapped[str] = mapped_column(String(64), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+
+
+class GraphIndexRow(Base):
+    """Revision-bound extracted graph metadata; source bytes are not stored."""
+
+    __tablename__ = "graph_indexes"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["repository_id", "commit_sha"],
+            ["revisions.repository_id", "revisions.commit_sha"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    repository_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    commit_sha: Mapped[str] = mapped_column(String(64), primary_key=True)
+    snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    graph_data: Mapped[dict] = mapped_column(JSON, nullable=False)
+    indexed_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )

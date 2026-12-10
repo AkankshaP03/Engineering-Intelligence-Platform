@@ -22,7 +22,15 @@ from engineering_intelligence.persistence.catalog import (
     get_revision,
 )
 from engineering_intelligence.persistence.database import Base
-from engineering_intelligence.persistence.models import RepositoryRow, RevisionRow
+from engineering_intelligence.persistence.graphs import (
+    get_code_graph,
+    save_code_graph,
+)
+from engineering_intelligence.persistence.models import (
+    GraphIndexRow,
+    RepositoryRow,
+    RevisionRow,
+)
 
 
 class RepositoryApiTests(unittest.TestCase):
@@ -223,6 +231,60 @@ class RepositoryApiTests(unittest.TestCase):
         self.assertEqual(body["import_resolution_counts"], {"resolved": 1})
         self.assertEqual(body["diagnostic_count"], 0)
         self.assertNotIn("def normalize", response.text)
+
+        repeated = self.client.post(
+            f"/repositories/{repository['id']}/revisions/{commit_sha}/graph"
+        )
+        self.assertEqual(repeated.status_code, 200)
+        self.assertEqual(repeated.json(), body)
+        with self.session_factory() as session:
+            stored = session.get(
+                GraphIndexRow,
+                (UUID(repository["id"]), commit_sha),
+            )
+            graph = get_code_graph(
+                session,
+                UUID(repository["id"]),
+                commit_sha,
+                owner_id=self.owner_id,
+            )
+            self.assertFalse(save_code_graph(session, graph, owner_id=uuid4()))
+            index_count = session.scalar(
+                select(func.count()).select_from(GraphIndexRow)
+            )
+        self.assertEqual(index_count, 1)
+        self.assertNotIn("return normalize", str(stored.graph_data))
+
+        # A new app instance can read the persisted summary without checkout access.
+        reader_app = create_app(
+            self.session_factory,
+            api_tokens={self.token: self.owner_id},
+            checkout_root="",
+        )
+        with TestClient(
+            reader_app,
+            headers={"Authorization": f"Bearer {self.token}"},
+        ) as reader:
+            persisted = reader.get(
+                f"/repositories/{repository['id']}/revisions/{commit_sha}/graph"
+            )
+        self.assertEqual(persisted.status_code, 200)
+        self.assertEqual(persisted.json(), body)
+
+        other_token = secrets.token_urlsafe(48)
+        other_reader_app = create_app(
+            self.session_factory,
+            api_tokens={other_token: uuid4()},
+            checkout_root="",
+        )
+        with TestClient(
+            other_reader_app,
+            headers={"Authorization": f"Bearer {other_token}"},
+        ) as other_reader:
+            unauthorized = other_reader.get(
+                f"/repositories/{repository['id']}/revisions/{commit_sha}/graph"
+            )
+        self.assertEqual(unauthorized.status_code, 404)
 
     def test_graph_endpoint_rejects_an_unregistered_or_unowned_revision(self):
         repository = self.client.post(

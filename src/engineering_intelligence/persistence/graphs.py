@@ -1,0 +1,144 @@
+"""Owner-scoped persistence for revision-bound code graphs."""
+
+from dataclasses import asdict
+from datetime import datetime, timezone
+import json
+from typing import Optional
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from engineering_intelligence.graph.imports import (
+    CodeGraph,
+    ImportEdge,
+    ModuleNode,
+)
+from engineering_intelligence.parsing.python_ast import (
+    ParseDiagnostic,
+    ParsedSymbol,
+)
+from engineering_intelligence.persistence.models import (
+    GraphIndexRow,
+    RepositoryRow,
+    RevisionRow,
+)
+
+
+MAX_GRAPH_JSON_BYTES = 32_000_000
+
+
+class GraphPersistenceLimitExceeded(ValueError):
+    """Serialized graph metadata is too large to persist safely."""
+
+
+def _encode_graph(graph: CodeGraph) -> dict:
+    payload = asdict(graph)
+    payload["repository_id"] = str(graph.repository_id)
+    encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+    if len(encoded.encode("utf-8")) > MAX_GRAPH_JSON_BYTES:
+        raise GraphPersistenceLimitExceeded(
+            "extracted graph metadata exceeds the persistence size limit"
+        )
+    # JSON round-tripping normalizes tuples into JSON arrays before SQLAlchemy's
+    # JSON type serializes the payload for the selected database dialect.
+    return json.loads(encoded)
+
+
+def _decode_graph(row: GraphIndexRow) -> CodeGraph:
+    payload = row.graph_data
+    modules = tuple(
+        ModuleNode(
+            **{
+                **module,
+                "symbols": tuple(ParsedSymbol(**symbol) for symbol in module["symbols"]),
+            }
+        )
+        for module in payload["modules"]
+    )
+    edges = tuple(
+        ImportEdge(
+            **{
+                **edge,
+                "imported_names": tuple(tuple(item) for item in edge["imported_names"]),
+            }
+        )
+        for edge in payload["import_edges"]
+    )
+    diagnostics = tuple(
+        ParseDiagnostic(**diagnostic) for diagnostic in payload["diagnostics"]
+    )
+    return CodeGraph(
+        repository_id=UUID(payload["repository_id"]),
+        commit_sha=payload["commit_sha"],
+        snapshot_sha256=row.snapshot_sha256,
+        modules=modules,
+        import_edges=edges,
+        diagnostics=diagnostics,
+    )
+
+
+def save_code_graph(session: Session, graph: CodeGraph, *, owner_id: UUID) -> bool:
+    """Upsert a graph only when its registered revision belongs to ``owner_id``."""
+    authorized_revision = session.scalar(
+        select(RevisionRow.commit_sha)
+        .join(RepositoryRow, RevisionRow.repository_id == RepositoryRow.id)
+        .where(
+            RevisionRow.repository_id == graph.repository_id,
+            RevisionRow.commit_sha == graph.commit_sha,
+            RepositoryRow.owner_id == owner_id,
+        )
+    )
+    if authorized_revision is None:
+        return False
+
+    payload = _encode_graph(graph)
+    identity = (graph.repository_id, graph.commit_sha)
+    row = session.get(GraphIndexRow, identity)
+    if row is None:
+        row = GraphIndexRow(
+            repository_id=graph.repository_id,
+            commit_sha=graph.commit_sha,
+            snapshot_sha256=graph.snapshot_sha256,
+            graph_data=payload,
+            indexed_at=datetime.now(timezone.utc),
+        )
+        session.add(row)
+    else:
+        row.snapshot_sha256 = graph.snapshot_sha256
+        row.graph_data = payload
+        row.indexed_at = datetime.now(timezone.utc)
+
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        row = session.get(GraphIndexRow, identity)
+        if row is None:
+            raise
+        row.snapshot_sha256 = graph.snapshot_sha256
+        row.graph_data = payload
+        row.indexed_at = datetime.now(timezone.utc)
+        session.commit()
+    return True
+
+
+def get_code_graph(
+    session: Session,
+    repository_id: UUID,
+    commit_sha: str,
+    *,
+    owner_id: UUID,
+) -> Optional[CodeGraph]:
+    """Load a graph only when the principal owns its parent repository."""
+    row = session.scalar(
+        select(GraphIndexRow)
+        .join(RepositoryRow, GraphIndexRow.repository_id == RepositoryRow.id)
+        .where(
+            GraphIndexRow.repository_id == repository_id,
+            GraphIndexRow.commit_sha == commit_sha,
+            RepositoryRow.owner_id == owner_id,
+        )
+    )
+    return _decode_graph(row) if row is not None else None

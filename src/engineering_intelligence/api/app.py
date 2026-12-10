@@ -1,5 +1,6 @@
 """FastAPI application for repository and revision records."""
 
+from collections import Counter
 import os
 from pathlib import Path
 from uuid import UUID
@@ -19,7 +20,7 @@ from engineering_intelligence.api.schemas import (
     RevisionResponse,
 )
 from engineering_intelligence.domain.repositories import Repository, Revision
-from engineering_intelligence.graph import build_import_graph
+from engineering_intelligence.graph import CodeGraph, build_import_graph
 from engineering_intelligence.ingestion import (
     IngestionError,
     IngestionLimitExceeded,
@@ -33,6 +34,26 @@ from engineering_intelligence.persistence.catalog import (
     get_revision,
 )
 from engineering_intelligence.persistence.database import SessionLocal, get_session
+from engineering_intelligence.persistence.graphs import (
+    GraphPersistenceLimitExceeded,
+    get_code_graph,
+    save_code_graph,
+)
+
+
+def _graph_analysis_response(graph: CodeGraph) -> GraphAnalysisResponse:
+    return GraphAnalysisResponse(
+        repository_id=graph.repository_id,
+        commit_sha=graph.commit_sha,
+        snapshot_sha256=graph.snapshot_sha256,
+        module_count=len(graph.modules),
+        symbol_count=sum(len(module.symbols) for module in graph.modules),
+        import_edge_count=len(graph.import_edges),
+        import_resolution_counts=dict(
+            Counter(edge.resolution_status for edge in graph.import_edges)
+        ),
+        diagnostic_count=len(graph.diagnostics),
+    )
 
 
 def create_app(
@@ -176,6 +197,37 @@ def create_app(
             )
         return RevisionResponse.model_validate(saved)
 
+    @app.get(
+        "/repositories/{repository_id}/revisions/{commit_sha}/graph",
+        response_model=GraphAnalysisResponse,
+        tags=["repograph"],
+    )
+    def read_repository_graph(
+        repository_id: UUID,
+        commit_sha: str,
+        principal: AuthenticatedPrincipal = Depends(require_principal),
+        session: Session = Depends(get_session),
+    ):
+        try:
+            revision = Revision(repository_id=repository_id, commit_sha=commit_sha)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A full commit SHA is required",
+            ) from exc
+        graph = get_code_graph(
+            session,
+            repository_id,
+            revision.commit_sha,
+            owner_id=principal.owner_id,
+        )
+        if graph is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Graph index not found",
+            )
+        return _graph_analysis_response(graph)
+
     @app.post(
         "/repositories/{repository_id}/revisions/{commit_sha}/graph",
         response_model=GraphAnalysisResponse,
@@ -248,22 +300,19 @@ def create_app(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Repository checkout does not match the registered revision",
             ) from exc
-
-        resolution_counts: dict[str, int] = {}
-        for edge in graph.import_edges:
-            resolution_counts[edge.resolution_status] = (
-                resolution_counts.get(edge.resolution_status, 0) + 1
+        try:
+            saved = save_code_graph(session, graph, owner_id=principal.owner_id)
+        except GraphPersistenceLimitExceeded as exc:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Extracted graph exceeds the configured persistence limit",
+            ) from exc
+        if not saved:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Revision not found",
             )
-        return GraphAnalysisResponse(
-            repository_id=graph.repository_id,
-            commit_sha=graph.commit_sha,
-            snapshot_sha256=graph.snapshot_sha256,
-            module_count=len(graph.modules),
-            symbol_count=sum(len(module.symbols) for module in graph.modules),
-            import_edge_count=len(graph.import_edges),
-            import_resolution_counts=resolution_counts,
-            diagnostic_count=len(graph.diagnostics),
-        )
+        return _graph_analysis_response(graph)
 
     return app
 
