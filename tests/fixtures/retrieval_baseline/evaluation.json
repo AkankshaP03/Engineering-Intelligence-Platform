@@ -1,0 +1,17 @@
+{
+  "k": 3,
+  "cases": [
+    {
+      "query": "verify full commit sha reject abbreviated hash before persistence",
+      "relevant_paths": ["src/api/commit_validation.py"]
+    },
+    {
+      "query": "skip repository symlinks during safe ingestion snapshot",
+      "relevant_paths": ["src/ingestion/snapshot.py", "docs/repository-ingestion.md"]
+    },
+    {
+      "query": "authorize user access permission for repository",
+      "relevant_paths": ["src/auth/authorization.py"]
+    }
+  ]
+}
