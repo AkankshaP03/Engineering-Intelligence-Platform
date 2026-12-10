@@ -1,0 +1,50 @@
+{
+  "cases": [
+    {
+      "name": "aliased_import_and_shadowed_name",
+      "changed_path": "src/auth.py",
+      "base_files": {
+        "src/__init__.py": "",
+        "src/auth.py": "def verify(token):\n    return bool(token)\n",
+        "tests/test_alias.py": "from src.auth import verify as check\ndef test_alias():\n    assert check('token')\n",
+        "tests/test_shadow.py": "from src.auth import verify\ndef test_shadow():\n    verify = lambda token: True\n    assert verify('token')\n",
+        "tests/test_other.py": "def test_other():\n    assert True\n"
+      },
+      "head_changes": {
+        "src/auth.py": "def verify(token):\n    return token == 'valid'\n"
+      },
+      "relevant_test_paths": ["tests/test_alias.py"],
+      "expected_candidate_paths": {
+        "module": ["tests/test_alias.py", "tests/test_shadow.py"],
+        "symbol": ["tests/test_alias.py", "tests/test_shadow.py"],
+        "direct_call": ["tests/test_alias.py", "tests/test_shadow.py"],
+        "one_hop": [],
+        "combined": ["tests/test_alias.py", "tests/test_shadow.py"]
+      },
+      "notes": "The shadowed local lambda creates a static name-match false positive; imported alias check is relevant."
+    },
+    {
+      "name": "two_intermediate_functions",
+      "changed_path": "src/payments.py",
+      "base_files": {
+        "src/__init__.py": "",
+        "src/payments.py": "def charge(total):\n    return total\n",
+        "src/billing.py": "from src.payments import charge\ndef get_total():\n    return charge(3)\n",
+        "src/orders.py": "from src.billing import get_total\ndef submit():\n    return get_total()\n",
+        "tests/test_submit.py": "from src.orders import submit\ndef test_submit():\n    assert submit() == 3\n"
+      },
+      "head_changes": {
+        "src/payments.py": "def charge(total):\n    return total + 1\n"
+      },
+      "relevant_test_paths": ["tests/test_submit.py"],
+      "expected_candidate_paths": {
+        "module": [],
+        "symbol": [],
+        "direct_call": [],
+        "one_hop": [],
+        "combined": []
+      },
+      "notes": "The test reaches the changed function through submit and get_total; the current one-intermediate path rule should miss it."
+    }
+  ]
+}
