@@ -1,6 +1,7 @@
 """Compare two revision graphs and report static import impact evidence."""
 
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Literal
 from uuid import UUID
 
@@ -53,6 +54,16 @@ class ImportImpact:
 
 
 @dataclass(frozen=True)
+class TestImpactCandidate:
+    """A test module with a resolved static import of a changed module."""
+
+    test_path: str
+    changed_module_path: str
+    base_import_lines: tuple[int, ...]
+    head_import_lines: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class ChangeImpactReport:
     """Deterministic, static impact evidence between two repository revisions."""
 
@@ -62,6 +73,7 @@ class ChangeImpactReport:
     changed_modules: tuple[ModuleChange, ...]
     changed_symbols: tuple[SymbolChange, ...]
     import_impacts: tuple[ImportImpact, ...]
+    test_candidates: tuple[TestImpactCandidate, ...]
 
 
 def _symbol_map(graph: CodeGraph) -> dict[tuple[str, str, str], tuple[str, ParsedSymbol]]:
@@ -152,6 +164,38 @@ def _impacts_for_side(
     return impacts
 
 
+def _is_test_module(path: str) -> bool:
+    source_path = PurePosixPath(path)
+    if source_path.suffix.lower() != ".py":
+        return False
+    return (
+        any(part.lower() in {"test", "tests"} for part in source_path.parts[:-1])
+        or source_path.name.startswith("test_")
+        or source_path.name.endswith("_test.py")
+    )
+
+
+def _test_candidates(impacts: list[ImportImpact]) -> tuple[TestImpactCandidate, ...]:
+    grouped: dict[tuple[str, str], dict[RevisionSide, set[int]]] = {}
+    for impact in impacts:
+        if not _is_test_module(impact.importer_path):
+            continue
+        key = (impact.importer_path, impact.changed_module_path)
+        grouped.setdefault(key, {"base": set(), "head": set()})[
+            impact.revision_side
+        ].add(impact.importer_line)
+
+    return tuple(
+        TestImpactCandidate(
+            test_path=test_path,
+            changed_module_path=changed_path,
+            base_import_lines=tuple(sorted(sides["base"])),
+            head_import_lines=tuple(sorted(sides["head"])),
+        )
+        for (test_path, changed_path), sides in sorted(grouped.items())
+    )
+
+
 def compare_graphs(base: CodeGraph, head: CodeGraph) -> ChangeImpactReport:
     """Compare two commit graphs and find imports into changed files.
 
@@ -185,4 +229,5 @@ def compare_graphs(base: CodeGraph, head: CodeGraph) -> ChangeImpactReport:
         changed_modules=modules,
         changed_symbols=_symbol_changes(base, head),
         import_impacts=tuple(impacts),
+        test_candidates=_test_candidates(impacts),
     )

@@ -91,6 +91,14 @@ class ImportImpactResponse(BaseModel):
     requested_module: str
 
 
+class TestImpactResponse(BaseModel):
+    test_path: str
+    changed_module_path: str
+    base_import_lines: list[int]
+    head_import_lines: list[int]
+    evidence_scope: Literal["direct_static_test_import"] = "direct_static_test_import"
+
+
 class ChangeImpactResponse(BaseModel):
     repository_id: UUID
     base_commit_sha: str
@@ -101,7 +109,9 @@ class ChangeImpactResponse(BaseModel):
     changed_module_count: int
     changed_symbol_count: int
     import_impact_count: int
+    test_candidate_count: int
     changed_modules: list[ModuleChangeResponse]
     changed_symbols: list[SymbolChangeResponse]
     import_impacts: list[ImportImpactResponse]
+    test_candidates: list[TestImpactResponse]
     truncated: bool

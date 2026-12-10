@@ -1,0 +1,82 @@
+"""Reproducible labeled fixture for static test-impact candidates."""
+
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from uuid import uuid4
+
+from engineering_intelligence.domain.repositories import Repository, Revision
+from engineering_intelligence.evaluation import evaluate_test_impact
+from engineering_intelligence.graph import build_import_graph, compare_graphs
+from engineering_intelligence.graph.imports import CodeGraph
+from engineering_intelligence.ingestion import snapshot_git_revision
+from engineering_intelligence.parsing import parse_snapshot
+
+
+FIXTURE_PATH = Path(__file__).parent / "fixtures" / "changeguard_test_impact.json"
+
+
+@unittest.skipUnless(shutil.which("git"), "Git is required for ChangeGuard fixture")
+class ChangeGuardEvaluationTests(unittest.TestCase):
+    @staticmethod
+    def _git(root: Path, *arguments: str) -> str:
+        result = subprocess.run(
+            ["git", "-C", str(root), *arguments],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        return result.stdout.strip()
+
+    @staticmethod
+    def _write_files(root: Path, files: dict[str, str]) -> None:
+        for relative_path, content in files.items():
+            target = root / relative_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+
+    def _build_graph(self, root: Path, repository: Repository) -> CodeGraph:
+        revision = Revision(repository.id, self._git(root, "rev-parse", "HEAD"))
+        snapshot = snapshot_git_revision(root, repository, revision)
+        return build_import_graph(repository, revision, parse_snapshot(snapshot))
+
+    def test_labeled_fixture_measures_direct_test_import_candidates(self):
+        fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._git(root, "init", "--quiet")
+            self._git(root, "config", "user.name", "EIP evaluation")
+            self._git(root, "config", "user.email", "eip-eval@example.invalid")
+            self._write_files(root, fixture["base_files"])
+            self._git(root, "add", "--all")
+            self._git(root, "commit", "--quiet", "-m", "base fixture")
+            repository = Repository.create("changeguard-test-impact-eval", repository_id=uuid4())
+            base = self._build_graph(root, repository)
+
+            self._write_files(root, fixture["head_changes"])
+            self._git(root, "add", "--all")
+            self._git(root, "commit", "--quiet", "-m", "change payment logic")
+            head = self._build_graph(root, repository)
+            report = compare_graphs(base, head)
+
+        candidate_paths = {item.test_path for item in report.test_candidates}
+        metrics = evaluate_test_impact(
+            candidate_paths,
+            fixture["relevant_test_paths"],
+        )
+
+        self.assertEqual(candidate_paths, {"tests/test_checkout.py", "tests/test_receipt.py"})
+        self.assertEqual(metrics.true_positives, 1)
+        self.assertEqual(metrics.false_positives, 1)
+        self.assertEqual(metrics.false_negatives, 1)
+        self.assertEqual(metrics.precision, 0.5)
+        self.assertEqual(metrics.recall, 0.5)
+        self.assertEqual(metrics.f1, 0.5)
+
+
+if __name__ == "__main__":
+    unittest.main()

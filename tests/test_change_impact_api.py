@@ -72,10 +72,17 @@ class ChangeImpactApiTests(unittest.TestCase):
             "def normalize(value):\n    return value.strip()\n",
             encoding="utf-8",
         )
+        test_file = checkout / "tests" / "test_helpers.py"
+        test_file.parent.mkdir(parents=True)
+        test_file.write_text(
+            "from helpers import normalize\n\n"
+            "def test_normalize():\n    assert normalize(' x ') == 'x'\n",
+            encoding="utf-8",
+        )
         self._git(checkout, "init", "--quiet")
         self._git(checkout, "config", "user.name", "EIP ChangeGuard test")
         self._git(checkout, "config", "user.email", "eip-changeguard@example.invalid")
-        self._git(checkout, "add", "app.py", "helpers.py")
+        self._git(checkout, "add", "app.py", "helpers.py", "tests/test_helpers.py")
         self._git(checkout, "commit", "--quiet", "-m", "base fixture")
         return checkout, self._git(checkout, "rev-parse", "HEAD")
 
@@ -123,12 +130,18 @@ class ChangeImpactApiTests(unittest.TestCase):
         self.assertEqual(report["changed_symbol_count"], 1)
         self.assertEqual(report["changed_symbols"][0]["qualified_name"], "normalize")
         self.assertEqual(report["changed_symbols"][0]["change"], "modified")
-        self.assertEqual(report["import_impact_count"], 2)
-        self.assertEqual(len(report["import_impacts"]), 2)
+        self.assertEqual(report["import_impact_count"], 4)
+        self.assertEqual(len(report["import_impacts"]), 4)
         self.assertFalse(report["truncated"])
         self.assertEqual(
             {item["revision_side"] for item in report["import_impacts"]},
             {"base", "head"},
+        )
+        self.assertEqual(report["test_candidate_count"], 1)
+        self.assertEqual(report["test_candidates"][0]["test_path"], "tests/test_helpers.py")
+        self.assertEqual(
+            report["test_candidates"][0]["evidence_scope"],
+            "direct_static_test_import",
         )
         limited = self.client.post(
             f"/repositories/{repository['id']}/change-impact?limit=1",
