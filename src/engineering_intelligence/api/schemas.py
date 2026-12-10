@@ -99,6 +99,17 @@ class TestImpactResponse(BaseModel):
     evidence_scope: Literal["direct_static_test_import"] = "direct_static_test_import"
 
 
+class SymbolTestImpactResponse(BaseModel):
+    test_path: str
+    changed_module_path: str
+    changed_symbol: str
+    base_import_lines: list[int]
+    head_import_lines: list[int]
+    evidence_scope: Literal["direct_static_symbol_test_import"] = (
+        "direct_static_symbol_test_import"
+    )
+
+
 class ChangeImpactResponse(BaseModel):
     repository_id: UUID
     base_commit_sha: str
@@ -110,8 +121,10 @@ class ChangeImpactResponse(BaseModel):
     changed_symbol_count: int
     import_impact_count: int
     test_candidate_count: int
+    symbol_test_candidate_count: int
     changed_modules: list[ModuleChangeResponse]
     changed_symbols: list[SymbolChangeResponse]
     import_impacts: list[ImportImpactResponse]
     test_candidates: list[TestImpactResponse]
+    symbol_test_candidates: list[SymbolTestImpactResponse]
     truncated: bool

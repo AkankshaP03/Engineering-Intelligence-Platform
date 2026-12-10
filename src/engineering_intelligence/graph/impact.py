@@ -64,6 +64,17 @@ class TestImpactCandidate:
 
 
 @dataclass(frozen=True)
+class SymbolTestImpactCandidate:
+    """A test import that names a changed top-level class or function."""
+
+    test_path: str
+    changed_module_path: str
+    changed_symbol: str
+    base_import_lines: tuple[int, ...]
+    head_import_lines: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class ChangeImpactReport:
     """Deterministic, static impact evidence between two repository revisions."""
 
@@ -74,6 +85,7 @@ class ChangeImpactReport:
     changed_symbols: tuple[SymbolChange, ...]
     import_impacts: tuple[ImportImpact, ...]
     test_candidates: tuple[TestImpactCandidate, ...]
+    symbol_test_candidates: tuple[SymbolTestImpactCandidate, ...]
 
 
 def _symbol_map(graph: CodeGraph) -> dict[tuple[str, str, str], tuple[str, ParsedSymbol]]:
@@ -196,6 +208,48 @@ def _test_candidates(impacts: list[ImportImpact]) -> tuple[TestImpactCandidate, 
     )
 
 
+def _symbol_test_candidates(
+    base: CodeGraph,
+    head: CodeGraph,
+    changed_symbols: tuple[SymbolChange, ...],
+) -> tuple[SymbolTestImpactCandidate, ...]:
+    changed_by_path: dict[str, set[str]] = {}
+    for symbol in changed_symbols:
+        # Import statements name module-level declarations; do not infer an
+        # imported class as evidence for a changed method inside that class.
+        if "." not in symbol.qualified_name:
+            changed_by_path.setdefault(symbol.path, set()).add(symbol.qualified_name)
+
+    grouped: dict[tuple[str, str, str], dict[RevisionSide, set[int]]] = {}
+    for side, graph in (("base", base), ("head", head)):
+        for edge in graph.import_edges:
+            if (
+                edge.resolution_status != "resolved"
+                or edge.target_path is None
+                or not _is_test_module(edge.source_path)
+                or _is_test_module(edge.target_path)
+            ):
+                continue
+            changed_names = changed_by_path.get(edge.target_path, set())
+            imported_names = {name for name, _alias in edge.imported_names}
+            for name in sorted(changed_names & imported_names):
+                key = (edge.source_path, edge.target_path, name)
+                grouped.setdefault(key, {"base": set(), "head": set()})[side].add(
+                    edge.source_line
+                )
+
+    return tuple(
+        SymbolTestImpactCandidate(
+            test_path=test_path,
+            changed_module_path=changed_path,
+            changed_symbol=symbol_name,
+            base_import_lines=tuple(sorted(sides["base"])),
+            head_import_lines=tuple(sorted(sides["head"])),
+        )
+        for (test_path, changed_path, symbol_name), sides in sorted(grouped.items())
+    )
+
+
 def compare_graphs(base: CodeGraph, head: CodeGraph) -> ChangeImpactReport:
     """Compare two commit graphs and find imports into changed files.
 
@@ -222,12 +276,14 @@ def compare_graphs(base: CodeGraph, head: CodeGraph) -> ChangeImpactReport:
             impact.revision_side,
         )
     )
+    symbol_changes = _symbol_changes(base, head)
     return ChangeImpactReport(
         repository_id=base.repository_id,
         base_commit_sha=base.commit_sha,
         head_commit_sha=head.commit_sha,
         changed_modules=modules,
-        changed_symbols=_symbol_changes(base, head),
+        changed_symbols=symbol_changes,
         import_impacts=tuple(impacts),
         test_candidates=_test_candidates(impacts),
+        symbol_test_candidates=_symbol_test_candidates(base, head, symbol_changes),
     )

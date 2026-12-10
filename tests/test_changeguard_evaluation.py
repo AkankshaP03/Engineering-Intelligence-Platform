@@ -64,6 +64,9 @@ class ChangeGuardEvaluationTests(unittest.TestCase):
             report = compare_graphs(base, head)
 
         candidate_paths = {item.test_path for item in report.test_candidates}
+        symbol_candidate_paths = {
+            item.test_path for item in report.symbol_test_candidates
+        }
         metrics = evaluate_test_impact(
             candidate_paths,
             fixture["relevant_test_paths"],
@@ -76,6 +79,18 @@ class ChangeGuardEvaluationTests(unittest.TestCase):
         self.assertEqual(metrics.precision, 0.5)
         self.assertEqual(metrics.recall, 0.5)
         self.assertEqual(metrics.f1, 0.5)
+
+        symbol_metrics = evaluate_test_impact(
+            symbol_candidate_paths,
+            fixture["relevant_test_paths"],
+        )
+        self.assertEqual(symbol_candidate_paths, {"tests/test_checkout.py"})
+        self.assertEqual(symbol_metrics.true_positives, 1)
+        self.assertEqual(symbol_metrics.false_positives, 0)
+        self.assertEqual(symbol_metrics.false_negatives, 1)
+        self.assertEqual(symbol_metrics.precision, 1.0)
+        self.assertEqual(symbol_metrics.recall, 0.5)
+        self.assertEqual(symbol_metrics.f1, 2 / 3)
 
 
 if __name__ == "__main__":
