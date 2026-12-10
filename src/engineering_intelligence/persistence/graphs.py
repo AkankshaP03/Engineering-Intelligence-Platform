@@ -16,6 +16,7 @@ from engineering_intelligence.graph.imports import (
     ModuleNode,
 )
 from engineering_intelligence.parsing.python_ast import (
+    CallReference,
     ParseDiagnostic,
     ParsedSymbol,
 )
@@ -53,6 +54,9 @@ def _decode_graph(row: GraphIndexRow) -> CodeGraph:
             **{
                 **module,
                 "symbols": tuple(ParsedSymbol(**symbol) for symbol in module["symbols"]),
+                "test_calls": tuple(
+                    CallReference(**call) for call in module.get("test_calls", [])
+                ),
             }
         )
         for module in payload["modules"]

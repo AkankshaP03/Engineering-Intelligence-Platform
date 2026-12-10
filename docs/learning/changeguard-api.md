@@ -27,6 +27,8 @@ The response contains:
 - Changed file and symbol digests and base/head line ranges where available.
 - Importer path/line and the revision side (`base` or `head`).
 - `evidence_scope: static_import_declarations` to clarify what an importer match means.
+
+Stage 15 broadens the current response-level label to `static_graph_evidence`, because the API now includes a separate direct static test-call signal. Individual result lists retain their own evidence-scope labels.
 - `truncated` when any returned list reaches the configured request limit; `limit` defaults to 100 and is bounded from 1 to 200.
 
 Malformed or abbreviated SHAs return 422. An unknown or unowned repository/revision, or a missing graph for either revision, returns 404. Same-repository identity comes from the route and scoped database lookups.

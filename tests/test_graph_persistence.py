@@ -107,6 +107,28 @@ class GraphPersistenceTests(unittest.TestCase):
         self.assertTrue(saved)
         self.assertEqual(loaded, self.graph)
 
+    def test_legacy_graph_without_test_call_metadata_loads_empty_calls(self):
+        with self.session_factory() as session:
+            self.assertTrue(save_code_graph(session, self.graph, owner_id=self.owner_id))
+            row = session.get(
+                GraphIndexRow,
+                (self.repository.id, self.revision.commit_sha),
+            )
+            legacy_data = dict(row.graph_data)
+            legacy_modules = [dict(module) for module in legacy_data["modules"]]
+            legacy_modules[0].pop("test_calls", None)
+            legacy_data["modules"] = legacy_modules
+            row.graph_data = legacy_data
+            session.commit()
+            loaded = get_code_graph(
+                session,
+                self.repository.id,
+                self.revision.commit_sha,
+                owner_id=self.owner_id,
+            )
+
+        self.assertEqual(loaded.modules[0].test_calls, ())
+
     def test_graph_write_and_read_are_scoped_to_repository_owner(self):
         with self.session_factory() as session:
             unauthorized_save = save_code_graph(

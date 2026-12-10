@@ -123,7 +123,7 @@ class ChangeImpactApiTests(unittest.TestCase):
         self.assertEqual(report["repository_id"], repository["id"])
         self.assertEqual(report["base_commit_sha"], base_sha)
         self.assertEqual(report["head_commit_sha"], head_sha)
-        self.assertEqual(report["evidence_scope"], "static_import_declarations")
+        self.assertEqual(report["evidence_scope"], "static_graph_evidence")
         self.assertEqual(report["changed_module_count"], 1)
         self.assertEqual(report["changed_modules"][0]["path"], "helpers.py")
         self.assertEqual(report["changed_modules"][0]["change"], "modified")
@@ -157,6 +157,15 @@ class ChangeImpactApiTests(unittest.TestCase):
         self.assertEqual(
             report["symbol_test_candidates"][0]["head_import_lines"], [1]
         )
+        self.assertEqual(report["test_call_candidate_count"], 1)
+        self.assertEqual(
+            report["test_call_candidates"][0]["changed_symbol"], "normalize"
+        )
+        self.assertEqual(
+            report["test_call_candidates"][0]["evidence_scope"],
+            "direct_static_test_call",
+        )
+        self.assertEqual(report["test_call_candidates"][0]["head_call_lines"], [4])
         limited = self.client.post(
             f"/repositories/{repository['id']}/change-impact?limit=1",
             json={"base_commit_sha": base_sha, "head_commit_sha": head_sha},

@@ -1,6 +1,7 @@
 """Syntax-aware source parsing for repository snapshots."""
 
 from engineering_intelligence.parsing.python_ast import (
+    CallReference,
     ImportReference,
     ImportedName,
     ParseDiagnostic,
@@ -11,6 +12,7 @@ from engineering_intelligence.parsing.python_ast import (
 )
 
 __all__ = [
+    "CallReference",
     "ImportReference",
     "ImportedName",
     "ParseDiagnostic",
