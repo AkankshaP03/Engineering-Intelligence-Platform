@@ -35,6 +35,7 @@ class ModuleNode:
     start_line: int
     end_line: int
     symbols: tuple[ParsedSymbol, ...]
+    source_sha256: str
 
 
 @dataclass(frozen=True)
@@ -188,6 +189,7 @@ def build_import_graph(
             start_line=module.start_line,
             end_line=module.end_line,
             symbols=module.symbols,
+            source_sha256=module.source_sha256,
         )
         for module in parsed_snapshot.modules
     )
