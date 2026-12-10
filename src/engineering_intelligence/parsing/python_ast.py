@@ -44,7 +44,7 @@ class ImportReference:
 
 @dataclass(frozen=True)
 class CallReference:
-    """A direct name call found inside a recognized test function."""
+    """A direct name call with its enclosing function scope."""
 
     called_name: str
     line: int
@@ -73,6 +73,7 @@ class ParsedModule:
     imports: tuple[ImportReference, ...]
     source_sha256: str
     test_calls: tuple[CallReference, ...] = ()
+    imported_calls: tuple[CallReference, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,7 @@ class _PythonFactsVisitor(ast.NodeVisitor):
         self.symbols: list[ParsedSymbol] = []
         self.imports: list[ImportReference] = []
         self.test_calls: list[CallReference] = []
+        self.name_calls: list[CallReference] = []
         self.collect_test_calls = collect_test_calls
         self.scope: list[str] = []
 
@@ -189,19 +191,15 @@ class _PythonFactsVisitor(ast.NodeVisitor):
         )
 
     def visit_Call(self, node: ast.Call) -> None:
-        if (
-            self.collect_test_calls
-            and self.scope
-            and self.scope[-1].startswith("test")
-            and isinstance(node.func, ast.Name)
-        ):
-            self.test_calls.append(
-                CallReference(
-                    called_name=node.func.id,
-                    line=node.lineno,
-                    scope=".".join(self.scope),
-                )
+        if self.scope and isinstance(node.func, ast.Name):
+            reference = CallReference(
+                called_name=node.func.id,
+                line=node.lineno,
+                scope=".".join(self.scope),
             )
+            self.name_calls.append(reference)
+            if self.collect_test_calls and self.scope[-1].startswith("test"):
+                self.test_calls.append(reference)
         self.generic_visit(node)
 
 
@@ -228,6 +226,22 @@ def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, Parse
     visitor.symbols.sort(key=lambda item: (item.start_line, item.end_line, item.qualified_name))
     visitor.imports.sort(key=lambda item: (item.line, item.scope or ""))
     visitor.test_calls.sort(key=lambda item: (item.line, item.scope, item.called_name))
+    imported_bindings = {
+        (item.alias or item.name, import_ref.scope)
+        for import_ref in visitor.imports
+        for item in import_ref.names
+    }
+    imported_calls = tuple(
+        sorted(
+            (
+                call
+                for call in visitor.name_calls
+                if (call.called_name, None) in imported_bindings
+                or (call.called_name, call.scope) in imported_bindings
+            ),
+            key=lambda item: (item.line, item.scope, item.called_name),
+        )
+    )
     line_count = max(1, len(content.splitlines()))
     return (
         ParsedModule(
@@ -239,6 +253,7 @@ def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, Parse
             imports=tuple(visitor.imports),
             source_sha256=hashlib.sha256(content).hexdigest(),
             test_calls=tuple(visitor.test_calls),
+            imported_calls=imported_calls,
         ),
         None,
     )

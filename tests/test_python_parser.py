@@ -32,6 +32,14 @@ class PythonParserTests(unittest.TestCase):
             [(call.called_name, call.line, call.scope) for call in module.test_calls],
             [("execute", 3, "test_work"), ("helper", 6, "test_work")],
         )
+        self.assertEqual(
+            [(call.called_name, call.line, call.scope) for call in module.imported_calls],
+            [
+                ("execute", 3, "test_work"),
+                ("execute", 5, "test_work.helper"),
+                ("execute", 8, "ordinary_function"),
+            ],
+        )
 
     def test_extracts_modules_nested_symbols_decorators_and_async_functions(self):
         with tempfile.TemporaryDirectory() as directory:

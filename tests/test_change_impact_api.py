@@ -76,7 +76,9 @@ class ChangeImpactApiTests(unittest.TestCase):
         test_file.parent.mkdir(parents=True)
         test_file.write_text(
             "from helpers import normalize\n\n"
-            "def test_normalize():\n    assert normalize(' x ') == 'x'\n",
+            "def test_normalize():\n    assert normalize(' x ') == 'x'\n\n"
+            "from app import serve\n\n"
+            "def test_serve():\n    assert serve() == 'ready'\n",
             encoding="utf-8",
         )
         self._git(checkout, "init", "--quiet")
@@ -166,6 +168,16 @@ class ChangeImpactApiTests(unittest.TestCase):
             "direct_static_test_call",
         )
         self.assertEqual(report["test_call_candidates"][0]["head_call_lines"], [4])
+        self.assertEqual(report["test_call_path_candidate_count"], 1)
+        path_candidate = report["test_call_path_candidates"][0]
+        self.assertEqual(path_candidate["intermediate_module_path"], "app.py")
+        self.assertEqual(path_candidate["intermediate_symbol"], "serve")
+        self.assertEqual(path_candidate["changed_symbol"], "normalize")
+        self.assertEqual(path_candidate["head_test_call_lines"], [9])
+        self.assertEqual(path_candidate["head_intermediate_call_lines"], [4])
+        self.assertEqual(
+            path_candidate["evidence_scope"], "one_hop_static_test_call_path"
+        )
         limited = self.client.post(
             f"/repositories/{repository['id']}/change-impact?limit=1",
             json={"base_commit_sha": base_sha, "head_commit_sha": head_sha},

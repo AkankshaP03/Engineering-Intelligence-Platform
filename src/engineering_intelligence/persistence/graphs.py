@@ -57,6 +57,9 @@ def _decode_graph(row: GraphIndexRow) -> CodeGraph:
                 "test_calls": tuple(
                     CallReference(**call) for call in module.get("test_calls", [])
                 ),
+                "imported_calls": tuple(
+                    CallReference(**call) for call in module.get("imported_calls", [])
+                ),
             }
         )
         for module in payload["modules"]
