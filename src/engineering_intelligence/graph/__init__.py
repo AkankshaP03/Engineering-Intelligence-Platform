@@ -7,6 +7,7 @@ from engineering_intelligence.graph.impact import (
     ModuleChange,
     SymbolChange,
     TestImpactCandidate,
+    SymbolTestImpactCandidate,
     compare_graphs,
 )
 from engineering_intelligence.graph.imports import (
@@ -24,6 +25,7 @@ __all__ = [
     "ModuleChange",
     "SymbolChange",
     "TestImpactCandidate",
+    "SymbolTestImpactCandidate",
     "compare_graphs",
     "CodeGraph",
     "ImportEdge",
