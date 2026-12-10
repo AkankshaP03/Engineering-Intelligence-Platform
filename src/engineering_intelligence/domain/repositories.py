@@ -32,6 +32,7 @@ class Repository:
     id: UUID
     name: str
     created_at: datetime = field(default_factory=_utc_now)
+    owner_id: Optional[UUID] = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, UUID):
@@ -40,6 +41,8 @@ class Repository:
             raise ValueError("name must be a non-empty string")
         if self.name != self.name.strip():
             raise ValueError("name must not have leading or trailing whitespace")
+        if self.owner_id is not None and not isinstance(self.owner_id, UUID):
+            raise ValueError("owner_id must be a UUID when provided")
         _require_aware_datetime(self.created_at, "created_at")
 
     @classmethod
@@ -48,6 +51,7 @@ class Repository:
         name: str,
         repository_id: Optional[UUID] = None,
         created_at: Optional[datetime] = None,
+        owner_id: Optional[UUID] = None,
     ) -> "Repository":
         """Create a repository with a generated ID and normalized name."""
         if not isinstance(name, str) or not name.strip():
@@ -57,6 +61,7 @@ class Repository:
             id=repository_id or uuid4(),
             name=name.strip(),
             created_at=created_at or _utc_now(),
+            owner_id=owner_id,
         )
 
 

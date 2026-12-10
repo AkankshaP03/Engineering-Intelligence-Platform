@@ -3,6 +3,7 @@
 from typing import Tuple
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -15,6 +16,7 @@ def _to_repository(row: RepositoryRow) -> Repository:
         id=row.id,
         name=row.name,
         created_at=row.created_at,
+        owner_id=row.owner_id,
     )
 
 
@@ -30,6 +32,7 @@ def create_repository(session: Session, repository: Repository) -> Repository:
     """Persist a validated repository domain record."""
     row = RepositoryRow(
         id=repository.id,
+        owner_id=repository.owner_id,
         name=repository.name,
         created_at=repository.created_at,
     )
@@ -39,9 +42,22 @@ def create_repository(session: Session, repository: Repository) -> Repository:
     return _to_repository(row)
 
 
-def get_repository(session: Session, repository_id: UUID):
-    """Return a repository domain record, or None when it does not exist."""
-    row = session.get(RepositoryRow, repository_id)
+def get_repository(
+    session: Session,
+    repository_id: UUID,
+    *,
+    owner_id: UUID | None = None,
+):
+    """Return a repository record, optionally scoped to its owner."""
+    if owner_id is None:
+        row = session.get(RepositoryRow, repository_id)
+    else:
+        row = session.scalar(
+            select(RepositoryRow).where(
+                RepositoryRow.id == repository_id,
+                RepositoryRow.owner_id == owner_id,
+            )
+        )
     return _to_repository(row) if row is not None else None
 
 

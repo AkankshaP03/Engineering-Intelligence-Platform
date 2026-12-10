@@ -16,6 +16,7 @@ Implemented:
 
 - Immutable Repository and Revision domain records with UUID and full Git SHA validation.
 - FastAPI endpoints to create/read repositories and revisions.
+- Bearer-token authentication for repository/revision endpoints with per-principal ownership checks; missing token configuration fails closed.
 - SQLAlchemy persistence, with idempotent revision creation keyed by repository and full commit hash.
 - An Alembic migration for the initial relational schema.
 - Safe local repository snapshots with sorted relative paths, SHA-256 identities, symlink skipping, allowlisted file types, and explicit resource limits.
@@ -28,7 +29,7 @@ Implemented:
 - An in-memory RootCause investigation baseline that ranks earlier same-repository incidents by transparent lexical overlap and lists pre-incident deployment candidates with supporting event IDs.
 - Integration tests using isolated SQLite databases.
 
-Not implemented yet: authentication/authorization, graph persistence, call relationships, GitHub PR integration, dense/hybrid retrieval, reranking, a model provider, vendor-specific log/CI/deployment ingestion, historical incident persistence/retrieval, causal root-cause analysis, or deployment. Snapshot ingestion, parsing, import graph construction, impact comparison, BM25 search, answer context assembly, and RootCause investigation are in-process operations and do not persist source or graph data. Similar-incident ranking is a lexical heuristic; deployment hypotheses are candidate leads, not causal conclusions. Citation validation checks source IDs, not whether a source entails each answer claim. The API is a local development API and must not be exposed to a network before access control is added.
+Not implemented yet: authorization for ingestion/workers/retrieval/caches/integrations, graph persistence, call relationships, GitHub PR integration, dense/hybrid retrieval, reranking, a model provider, vendor-specific log/CI/deployment ingestion, historical incident persistence/retrieval, causal root-cause analysis, or deployment. Snapshot ingestion, parsing, import graph construction, impact comparison, BM25 search, answer context assembly, and RootCause investigation are in-process operations and do not persist source or graph data. Similar-incident ranking is a lexical heuristic; deployment hypotheses are candidate leads, not causal conclusions. Citation validation checks source IDs, not whether a source entails each answer claim. Keep the API bound to loopback until every applicable access boundary is protected.
 
 ## Requirements and local setup
 
@@ -40,6 +41,8 @@ Use Python 3.14.7 (recorded in `.python-version`). Create an isolated environmen
 The default database is a local SQLite file. Set `DATABASE_URL` to a PostgreSQL URL when using PostgreSQL. Apply schema migrations with:
 
     PYTHONPATH=src .venv/bin/alembic upgrade head
+
+Configure `EIP_API_TOKENS` as a JSON object mapping high-entropy bearer tokens (at least 32 characters) to principal UUIDs before using repository/revision endpoints. Generate tokens locally (for example, with Python's `secrets.token_urlsafe(48)`) and keep this setting out of source control and logs. With no token configured, protected routes return `503`; an invalid or missing token returns `401`. Existing repositories receive a nullable owner during migration and remain inaccessible through the API until explicitly assigned to a principal.
 
 Run the API bound to loopback only:
 
@@ -62,6 +65,6 @@ See the [architecture overview](docs/architecture/overview.md), [ADRs](docs/adr/
 
 ## Development status
 
-The shared domain, repository/revision API and persistence, bounded snapshot ingestion, Python AST parser, revision-aware import graph, offline ChangeGuard report, BM25 retrieval baseline, source-grounded Q&A context/citation layer, RootCause timeline, and heuristic historical incident/deployment investigation slice are implemented. Retrieval is validated on a small synthetic labeled fixture, not representative repositories. Q&A has no configured model provider; RootCause has no vendor ingestion, persistence, or causal conclusion generation.
+The shared domain, repository/revision API and persistence, bounded snapshot ingestion, Python AST parser, revision-aware import graph, offline ChangeGuard report, BM25 retrieval baseline, source-grounded Q&A context/citation layer, RootCause timeline/investigation baseline, and initial API bearer authentication/repository ownership are implemented. Retrieval is validated on a small synthetic labeled fixture, not representative repositories. Q&A has no configured model provider; RootCause has no vendor ingestion or causal analysis.
 
 The reference repository is for study and comparison only; it is not this project's codebase.

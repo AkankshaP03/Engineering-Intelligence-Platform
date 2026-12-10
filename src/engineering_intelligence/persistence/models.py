@@ -49,6 +49,9 @@ class RepositoryRow(Base):
     __tablename__ = "repositories"
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    owner_id: Mapped[Optional[UUID]] = mapped_column(
+        Uuid(as_uuid=True), nullable=True, index=True
+    )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 

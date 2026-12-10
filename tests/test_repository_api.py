@@ -1,7 +1,8 @@
 """API and persistence integration tests using an isolated SQLite database."""
 
 import unittest
-from uuid import UUID
+import secrets
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, select
@@ -10,7 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from engineering_intelligence.api.app import create_app
 from engineering_intelligence.persistence.database import Base
-from engineering_intelligence.persistence.models import RevisionRow
+from engineering_intelligence.persistence.models import RepositoryRow, RevisionRow
 
 
 class RepositoryApiTests(unittest.TestCase):
@@ -26,8 +27,16 @@ class RepositoryApiTests(unittest.TestCase):
             autoflush=False,
             expire_on_commit=False,
         )
-        self.app = create_app(self.session_factory)
-        self.client = TestClient(self.app)
+        self.owner_id = uuid4()
+        self.token = secrets.token_urlsafe(48)
+        self.app = create_app(
+            self.session_factory,
+            api_tokens={self.token: self.owner_id},
+        )
+        self.client = TestClient(
+            self.app,
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
 
     def tearDown(self):
         self.client.close()
@@ -38,6 +47,29 @@ class RepositoryApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"status": "ok"})
+
+    def test_repository_routes_require_a_valid_bearer_token(self):
+        unauthenticated = TestClient(self.app)
+        self.addCleanup(unauthenticated.close)
+        missing = unauthenticated.post("/repositories", json={"name": "private"})
+        invalid = unauthenticated.get(
+            f"/repositories/{UUID(int=3)}",
+            headers={"Authorization": f"Bearer {secrets.token_urlsafe(48)}"},
+        )
+
+        self.assertEqual(missing.status_code, 401)
+        self.assertEqual(missing.headers["www-authenticate"], "Bearer")
+        self.assertEqual(invalid.status_code, 401)
+
+    def test_protected_routes_fail_closed_when_no_tokens_are_configured(self):
+        app = create_app(self.session_factory, api_tokens={})
+        with TestClient(app) as client:
+            response = client.post("/repositories", json={"name": "private"})
+
+        self.assertEqual(response.status_code, 503)
+        with self.session_factory() as session:
+            count = session.scalar(select(func.count()).select_from(RepositoryRow))
+        self.assertEqual(count, 0)
 
     def test_create_and_read_repository(self):
         created = self.client.post(
@@ -50,10 +82,38 @@ class RepositoryApiTests(unittest.TestCase):
         repository_id = UUID(body["id"])
         self.assertEqual(body["name"], "payments-service")
         self.assertTrue(body["created_at"].endswith("Z") or body["created_at"].endswith("+00:00"))
+        with self.session_factory() as session:
+            saved = session.get(RepositoryRow, repository_id)
+        self.assertEqual(saved.owner_id, self.owner_id)
 
         fetched = self.client.get(f"/repositories/{repository_id}")
         self.assertEqual(fetched.status_code, 200)
         self.assertEqual(fetched.json(), body)
+
+    def test_another_principal_cannot_read_or_add_revisions_to_repository(self):
+        repository = self.client.post(
+            "/repositories", json={"name": "owner-private"}
+        ).json()
+        other_token = secrets.token_urlsafe(48)
+        other_app = create_app(
+            self.session_factory,
+            api_tokens={other_token: uuid4()},
+        )
+        with TestClient(
+            other_app,
+            headers={"Authorization": f"Bearer {other_token}"},
+        ) as other_client:
+            read = other_client.get(f"/repositories/{repository['id']}")
+            create_revision = other_client.post(
+                f"/repositories/{repository['id']}/revisions",
+                json={"commit_sha": "d" * 40},
+            )
+
+        self.assertEqual(read.status_code, 404)
+        self.assertEqual(create_revision.status_code, 404)
+        with self.session_factory() as session:
+            revisions = session.scalar(select(func.count()).select_from(RevisionRow))
+        self.assertEqual(revisions, 0)
 
     def test_rejects_blank_and_unexpected_repository_fields(self):
         blank = self.client.post("/repositories", json={"name": "   "})
