@@ -1,7 +1,7 @@
 """Pydantic request and response contracts."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -49,3 +49,59 @@ class GraphAnalysisResponse(BaseModel):
     import_edge_count: int
     import_resolution_counts: dict[str, int]
     diagnostic_count: int
+
+
+class ChangeImpactRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    base_commit_sha: Annotated[
+        str,
+        Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$"),
+    ]
+    head_commit_sha: Annotated[
+        str,
+        Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$"),
+    ]
+
+
+class ModuleChangeResponse(BaseModel):
+    path: str
+    change: Literal["added", "removed", "modified"]
+    base_sha256: str | None
+    head_sha256: str | None
+
+
+class SymbolChangeResponse(BaseModel):
+    path: str
+    module_name: str
+    qualified_name: str
+    kind: Literal["class", "function"]
+    change: Literal["added", "removed", "modified"]
+    base_lines: tuple[int, int] | None
+    head_lines: tuple[int, int] | None
+    base_ast_sha256: str | None
+    head_ast_sha256: str | None
+
+
+class ImportImpactResponse(BaseModel):
+    revision_side: Literal["base", "head"]
+    importer_path: str
+    importer_line: int
+    changed_module_path: str
+    requested_module: str
+
+
+class ChangeImpactResponse(BaseModel):
+    repository_id: UUID
+    base_commit_sha: str
+    head_commit_sha: str
+    base_snapshot_sha256: str
+    head_snapshot_sha256: str
+    evidence_scope: Literal["static_import_declarations"] = "static_import_declarations"
+    changed_module_count: int
+    changed_symbol_count: int
+    import_impact_count: int
+    changed_modules: list[ModuleChangeResponse]
+    changed_symbols: list[SymbolChangeResponse]
+    import_impacts: list[ImportImpactResponse]
+    truncated: bool

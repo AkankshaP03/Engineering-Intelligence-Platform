@@ -1,0 +1,185 @@
+"""Authenticated ChangeGuard API tests over persisted graph revisions."""
+
+import secrets
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from engineering_intelligence.api.app import create_app
+from engineering_intelligence.persistence.database import Base
+
+
+class ChangeImpactApiTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine(
+            "sqlite+pysqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(self.engine)
+        self.session_factory = sessionmaker(
+            bind=self.engine,
+            autoflush=False,
+            expire_on_commit=False,
+        )
+        self.owner_id = uuid4()
+        self.token = secrets.token_urlsafe(48)
+        self.temp_root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_root.cleanup)
+        self.root = Path(self.temp_root.name)
+        self.checkout_root = self.root / "checkouts"
+        self.checkout_root.mkdir()
+        self.client = TestClient(
+            create_app(
+                self.session_factory,
+                api_tokens={self.token: self.owner_id},
+                checkout_root=self.checkout_root,
+            ),
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+
+    def tearDown(self):
+        self.client.close()
+        self.engine.dispose()
+
+    @staticmethod
+    def _git(root: Path, *arguments: str) -> str:
+        result = subprocess.run(
+            ["git", "-C", str(root), *arguments],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+
+    def _create_checkout(self, repository_id: str) -> tuple[Path, str]:
+        checkout = self.checkout_root / repository_id
+        checkout.mkdir()
+        (checkout / "app.py").write_text(
+            "from helpers import normalize\n\n"
+            "def serve():\n    return normalize('ready')\n",
+            encoding="utf-8",
+        )
+        helpers = checkout / "helpers.py"
+        helpers.write_text(
+            "def normalize(value):\n    return value.strip()\n",
+            encoding="utf-8",
+        )
+        self._git(checkout, "init", "--quiet")
+        self._git(checkout, "config", "user.name", "EIP ChangeGuard test")
+        self._git(checkout, "config", "user.email", "eip-changeguard@example.invalid")
+        self._git(checkout, "add", "app.py", "helpers.py")
+        self._git(checkout, "commit", "--quiet", "-m", "base fixture")
+        return checkout, self._git(checkout, "rev-parse", "HEAD")
+
+    def _register_and_index(self, repository_id: str, commit_sha: str):
+        registered = self.client.post(
+            f"/repositories/{repository_id}/revisions",
+            json={"commit_sha": commit_sha},
+        )
+        self.assertEqual(registered.status_code, 201)
+        indexed = self.client.post(
+            f"/repositories/{repository_id}/revisions/{commit_sha}/graph"
+        )
+        self.assertEqual(indexed.status_code, 200)
+
+    def test_change_impact_returns_bounded_static_evidence_for_owned_revisions(self):
+        repository = self.client.post(
+            "/repositories", json={"name": "changeguard-api-fixture"}
+        ).json()
+        checkout, base_sha = self._create_checkout(repository["id"])
+        self._register_and_index(repository["id"], base_sha)
+
+        (checkout / "helpers.py").write_text(
+            "def normalize(value):\n    return value.strip().lower()\n",
+            encoding="utf-8",
+        )
+        self._git(checkout, "add", "helpers.py")
+        self._git(checkout, "commit", "--quiet", "-m", "change normalize")
+        head_sha = self._git(checkout, "rev-parse", "HEAD")
+        self._register_and_index(repository["id"], head_sha)
+
+        response = self.client.post(
+            f"/repositories/{repository['id']}/change-impact",
+            json={"base_commit_sha": base_sha, "head_commit_sha": head_sha},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        report = response.json()
+        self.assertEqual(report["repository_id"], repository["id"])
+        self.assertEqual(report["base_commit_sha"], base_sha)
+        self.assertEqual(report["head_commit_sha"], head_sha)
+        self.assertEqual(report["evidence_scope"], "static_import_declarations")
+        self.assertEqual(report["changed_module_count"], 1)
+        self.assertEqual(report["changed_modules"][0]["path"], "helpers.py")
+        self.assertEqual(report["changed_modules"][0]["change"], "modified")
+        self.assertEqual(report["changed_symbol_count"], 1)
+        self.assertEqual(report["changed_symbols"][0]["qualified_name"], "normalize")
+        self.assertEqual(report["changed_symbols"][0]["change"], "modified")
+        self.assertEqual(report["import_impact_count"], 2)
+        self.assertEqual(len(report["import_impacts"]), 2)
+        self.assertFalse(report["truncated"])
+        self.assertEqual(
+            {item["revision_side"] for item in report["import_impacts"]},
+            {"base", "head"},
+        )
+        limited = self.client.post(
+            f"/repositories/{repository['id']}/change-impact?limit=1",
+            json={"base_commit_sha": base_sha, "head_commit_sha": head_sha},
+        )
+        self.assertEqual(limited.status_code, 200)
+        self.assertEqual(len(limited.json()["import_impacts"]), 1)
+        self.assertTrue(limited.json()["truncated"])
+
+        other_token = secrets.token_urlsafe(48)
+        other_client = TestClient(
+            create_app(
+                self.session_factory,
+                api_tokens={other_token: uuid4()},
+                checkout_root=self.checkout_root,
+            ),
+            headers={"Authorization": f"Bearer {other_token}"},
+        )
+        self.addCleanup(other_client.close)
+        unauthorized = other_client.post(
+            f"/repositories/{repository['id']}/change-impact",
+            json={"base_commit_sha": base_sha, "head_commit_sha": head_sha},
+        )
+        self.assertEqual(unauthorized.status_code, 404)
+
+    def test_change_impact_requires_full_registered_and_indexed_revisions(self):
+        repository = self.client.post(
+            "/repositories", json={"name": "changeguard-missing-graph"}
+        ).json()
+        base_sha = "1" * 40
+        head_sha = "2" * 40
+        self.client.post(
+            f"/repositories/{repository['id']}/revisions",
+            json={"commit_sha": base_sha},
+        )
+        self.client.post(
+            f"/repositories/{repository['id']}/revisions",
+            json={"commit_sha": head_sha},
+        )
+
+        abbreviated = self.client.post(
+            f"/repositories/{repository['id']}/change-impact",
+            json={"base_commit_sha": "123abc", "head_commit_sha": head_sha},
+        )
+        missing_graph = self.client.post(
+            f"/repositories/{repository['id']}/change-impact",
+            json={"base_commit_sha": base_sha, "head_commit_sha": head_sha},
+        )
+        self.assertEqual(abbreviated.status_code, 422)
+        self.assertEqual(missing_graph.status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

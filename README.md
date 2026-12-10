@@ -18,6 +18,7 @@ Implemented:
 - FastAPI endpoints to create/read repositories and revisions.
 - Bearer-token authentication for repository/revision endpoints with per-principal ownership checks; missing token configuration fails closed.
 - An authenticated RepoGraph endpoint that verifies a registered commit against a server-managed local checkout, parses Python, builds its import graph, persists the revision-bound graph metadata, and returns a bounded summary. An owner-scoped `GET` endpoint reads the saved graph summary.
+- An owner-scoped ChangeGuard endpoint that compares two persisted revision graphs and returns bounded changed-module, changed-symbol, and static-import evidence.
 - SQLAlchemy persistence, with idempotent revision creation keyed by repository and full commit hash.
 - Alembic migrations for repository/revision metadata, ownership, and revision-bound graph artifacts.
 - Safe local repository snapshots with sorted relative paths, SHA-256 identities, symlink skipping, allowlisted file types, and explicit resource limits.
@@ -30,7 +31,7 @@ Implemented:
 - An in-memory RootCause investigation baseline that ranks earlier same-repository incidents by transparent lexical overlap and lists pre-incident deployment candidates with supporting event IDs.
 - Integration tests using isolated SQLite databases.
 
-Not implemented yet: authorization for background workers, retrieval, caches, MCP, and integrations; call relationships; GitHub PR integration; dense/hybrid retrieval; reranking; a model provider; vendor-specific log/CI/deployment ingestion; historical incident persistence/retrieval; causal root-cause analysis; or deployment. Revision and graph persistence enforce repository ownership. The graph artifact is JSON metadata keyed by repository and commit; it stores symbols, import relationships, and diagnostics, but not source bytes. Analysis is synchronous and must remain loopback-only. Source bytes, transient BM25 chunks, Q&A contexts, and incident events are not persisted. Similar-incident ranking is a lexical heuristic; deployment hypotheses are candidate leads, not causal conclusions. Citation validation checks source IDs, not whether a source entails each answer claim. Keep the API bound to loopback until every applicable access boundary is protected.
+Not implemented yet: authorization for background workers, retrieval, caches, MCP, and integrations; runtime call edges; GitHub PR integration; dense/hybrid retrieval; reranking; a model provider; vendor-specific log/CI/deployment ingestion; historical incident persistence/retrieval; causal root-cause analysis; or deployment. Revision, graph, and ChangeGuard operations enforce repository ownership. The graph artifact is JSON metadata keyed by repository and commit; it stores symbols, import relationships, and diagnostics, but not source bytes. ChangeGuard reports static import declarations only, caps each returned evidence list at 200, and does not establish runtime callers or causality. Analysis is synchronous and must remain loopback-only. Source bytes, transient BM25 chunks, Q&A contexts, and incident events are not persisted. Similar-incident ranking is a lexical heuristic; deployment hypotheses are candidate leads, not causal conclusions. Citation validation checks source IDs, not whether a source entails each answer claim. Keep the API bound to loopback until every applicable access boundary is protected.
 
 ## Requirements and local setup
 
@@ -68,6 +69,6 @@ See the [architecture overview](docs/architecture/overview.md), [ADRs](docs/adr/
 
 ## Development status
 
-The shared domain, repository/revision API and persistence, bounded snapshot ingestion, Python AST parser, revision-aware import graph, persisted revision graph metadata, offline ChangeGuard report, BM25 retrieval baseline, source-grounded Q&A context/citation layer, RootCause timeline/investigation baseline, and initial API bearer authentication/repository ownership are implemented. Retrieval is validated on a small synthetic labeled fixture, not representative repositories. Q&A has no configured model provider; RootCause has no vendor ingestion or causal analysis.
+The shared domain, repository/revision API and persistence, bounded snapshot ingestion, Python AST parser, revision-aware import graph, persisted revision graph metadata, offline and API-backed ChangeGuard comparison, BM25 retrieval baseline, source-grounded Q&A context/citation layer, RootCause timeline/investigation baseline, and initial API bearer authentication/repository ownership are implemented. ChangeGuard is limited to static import evidence; it does not yet identify runtime callers, tests, APIs, or documentation. Retrieval is validated on a small synthetic labeled fixture, not representative repositories. Q&A has no configured model provider; RootCause has no vendor ingestion or causal analysis.
 
 The reference repository is for study and comparison only; it is not this project's codebase.
