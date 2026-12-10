@@ -1,5 +1,7 @@
 """FastAPI application for repository and revision records."""
 
+import os
+from pathlib import Path
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Response, status
@@ -10,12 +12,20 @@ from engineering_intelligence.api.security import (
     authentication_dependency,
 )
 from engineering_intelligence.api.schemas import (
+    GraphAnalysisResponse,
     RepositoryCreate,
     RepositoryResponse,
     RevisionCreate,
     RevisionResponse,
 )
 from engineering_intelligence.domain.repositories import Repository, Revision
+from engineering_intelligence.graph import build_import_graph
+from engineering_intelligence.ingestion import (
+    IngestionError,
+    IngestionLimitExceeded,
+    snapshot_git_revision,
+)
+from engineering_intelligence.parsing import parse_snapshot
 from engineering_intelligence.persistence.catalog import (
     create_repository,
     create_revision,
@@ -29,8 +39,9 @@ def create_app(
     session_factory: sessionmaker = SessionLocal,
     *,
     api_tokens: dict[str, UUID] | None = None,
+    checkout_root: str | os.PathLike[str] | None = None,
 ) -> FastAPI:
-    """Create the API with an injectable session factory for tests."""
+    """Create the API with injectable persistence and checkout configuration."""
     app = FastAPI(
         title="Engineering Intelligence Platform",
         version="0.1.0",
@@ -45,6 +56,11 @@ def create_app(
 
     app.dependency_overrides[get_session] = request_session
     require_principal = authentication_dependency(api_tokens)
+    configured_checkout_root = (
+        str(checkout_root)
+        if checkout_root is not None
+        else os.environ.get("EIP_REPOSITORY_CHECKOUT_ROOT")
+    )
 
     @app.get("/health", tags=["system"])
     def health():
@@ -159,6 +175,95 @@ def create_app(
                 detail="Revision not found",
             )
         return RevisionResponse.model_validate(saved)
+
+    @app.post(
+        "/repositories/{repository_id}/revisions/{commit_sha}/graph",
+        response_model=GraphAnalysisResponse,
+        tags=["repograph"],
+    )
+    def analyze_repository_graph(
+        repository_id: UUID,
+        commit_sha: str,
+        principal: AuthenticatedPrincipal = Depends(require_principal),
+        session: Session = Depends(get_session),
+    ):
+        repository = get_repository(session, repository_id, owner_id=principal.owner_id)
+        if repository is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Repository not found",
+            )
+        try:
+            revision = Revision(repository_id=repository_id, commit_sha=commit_sha)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A full commit SHA is required",
+            ) from exc
+
+        registered_revision = get_revision(
+            session,
+            repository_id,
+            revision.commit_sha,
+            owner_id=principal.owner_id,
+        )
+        if registered_revision is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Revision not found",
+            )
+        if not configured_checkout_root:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Repository checkout storage is not configured",
+            )
+
+        try:
+            trusted_root = Path(configured_checkout_root).expanduser().resolve(strict=True)
+            if not trusted_root.is_dir():
+                raise OSError("configured checkout root is not a directory")
+            checkout = trusted_root / str(repository_id)
+            if checkout.is_symlink():
+                raise OSError("repository checkout must not be a symlink")
+            checkout = checkout.resolve(strict=True)
+            if not checkout.is_relative_to(trusted_root) or not checkout.is_dir():
+                raise OSError("repository checkout is outside the configured root")
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Repository checkout is unavailable",
+            ) from exc
+
+        try:
+            snapshot = snapshot_git_revision(checkout, repository, registered_revision)
+            parsed = parse_snapshot(snapshot)
+            graph = build_import_graph(repository, registered_revision, parsed)
+        except IngestionLimitExceeded as exc:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Repository exceeds the configured analysis limits",
+            ) from exc
+        except IngestionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Repository checkout does not match the registered revision",
+            ) from exc
+
+        resolution_counts: dict[str, int] = {}
+        for edge in graph.import_edges:
+            resolution_counts[edge.resolution_status] = (
+                resolution_counts.get(edge.resolution_status, 0) + 1
+            )
+        return GraphAnalysisResponse(
+            repository_id=graph.repository_id,
+            commit_sha=graph.commit_sha,
+            snapshot_sha256=graph.snapshot_sha256,
+            module_count=len(graph.modules),
+            symbol_count=sum(len(module.symbols) for module in graph.modules),
+            import_edge_count=len(graph.import_edges),
+            import_resolution_counts=resolution_counts,
+            diagnostic_count=len(graph.diagnostics),
+        )
 
     return app
 

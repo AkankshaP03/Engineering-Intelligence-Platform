@@ -1,7 +1,12 @@
 """API and persistence integration tests using an isolated SQLite database."""
 
-import unittest
+import os
 import secrets
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
@@ -35,9 +40,13 @@ class RepositoryApiTests(unittest.TestCase):
         )
         self.owner_id = uuid4()
         self.token = secrets.token_urlsafe(48)
+        self.checkout_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.checkout_directory.cleanup)
+        self.checkout_root = Path(self.checkout_directory.name)
         self.app = create_app(
             self.session_factory,
             api_tokens={self.token: self.owner_id},
+            checkout_root=self.checkout_root,
         )
         self.client = TestClient(
             self.app,
@@ -47,6 +56,35 @@ class RepositoryApiTests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
         self.engine.dispose()
+
+    @staticmethod
+    def _git(root: Path, *arguments: str) -> str:
+        result = subprocess.run(
+            ["git", "-C", str(root), *arguments],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+
+    def _create_repository_checkout(self, repository_id: str) -> tuple[Path, str]:
+        checkout = self.checkout_root / repository_id
+        checkout.mkdir()
+        (checkout / "app.py").write_text(
+            "from helpers import normalize\n\n"
+            "def serve():\n    return normalize('ready')\n",
+            encoding="utf-8",
+        )
+        (checkout / "helpers.py").write_text(
+            "def normalize(value):\n    return value.strip()\n",
+            encoding="utf-8",
+        )
+        self._git(checkout, "init", "--quiet")
+        self._git(checkout, "config", "user.name", "EIP API test")
+        self._git(checkout, "config", "user.email", "eip-api@example.invalid")
+        self._git(checkout, "add", "app.py", "helpers.py")
+        self._git(checkout, "commit", "--quiet", "-m", "fixture")
+        return checkout, self._git(checkout, "rev-parse", "HEAD")
 
     def test_health_endpoint(self):
         response = self.client.get("/health")
@@ -159,6 +197,120 @@ class RepositoryApiTests(unittest.TestCase):
         with self.session_factory() as session:
             count = session.scalar(select(func.count()).select_from(RevisionRow))
         self.assertEqual(count, 1)
+
+    def test_graph_endpoint_builds_owner_scoped_revision_bound_summary(self):
+        repository = self.client.post(
+            "/repositories", json={"name": "graph-api-fixture"}
+        ).json()
+        _, commit_sha = self._create_repository_checkout(repository["id"])
+        registered = self.client.post(
+            f"/repositories/{repository['id']}/revisions",
+            json={"commit_sha": commit_sha},
+        )
+        self.assertEqual(registered.status_code, 201)
+
+        response = self.client.post(
+            f"/repositories/{repository['id']}/revisions/{commit_sha}/graph"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["repository_id"], repository["id"])
+        self.assertEqual(body["commit_sha"], commit_sha)
+        self.assertEqual(body["module_count"], 2)
+        self.assertEqual(body["symbol_count"], 2)
+        self.assertEqual(body["import_edge_count"], 1)
+        self.assertEqual(body["import_resolution_counts"], {"resolved": 1})
+        self.assertEqual(body["diagnostic_count"], 0)
+        self.assertNotIn("def normalize", response.text)
+
+    def test_graph_endpoint_rejects_an_unregistered_or_unowned_revision(self):
+        repository = self.client.post(
+            "/repositories", json={"name": "graph-private"}
+        ).json()
+        other_token = secrets.token_urlsafe(48)
+        other_app = create_app(
+            self.session_factory,
+            api_tokens={other_token: uuid4()},
+            checkout_root=self.checkout_root,
+        )
+        with TestClient(
+            other_app,
+            headers={"Authorization": f"Bearer {other_token}"},
+        ) as other_client:
+            response = other_client.post(
+                f"/repositories/{repository['id']}/revisions/{'a' * 40}/graph"
+            )
+        self.assertEqual(response.status_code, 404)
+
+        unregistered = self.client.post(
+            f"/repositories/{repository['id']}/revisions/{'a' * 40}/graph"
+        )
+        self.assertEqual(unregistered.status_code, 404)
+
+    def test_graph_endpoint_fails_closed_when_checkout_root_is_not_configured(self):
+        repository = self.client.post(
+            "/repositories", json={"name": "graph-no-root"}
+        ).json()
+        commit_sha = "b" * 40
+        self.client.post(
+            f"/repositories/{repository['id']}/revisions",
+            json={"commit_sha": commit_sha},
+        )
+        app = create_app(
+            self.session_factory,
+            api_tokens={self.token: self.owner_id},
+            checkout_root="",
+        )
+        with TestClient(
+            app,
+            headers={"Authorization": f"Bearer {self.token}"},
+        ) as client:
+            response = client.post(
+                f"/repositories/{repository['id']}/revisions/{commit_sha}/graph"
+            )
+        self.assertEqual(response.status_code, 503)
+
+    def test_graph_endpoint_rejects_checkout_that_does_not_match_revision(self):
+        repository = self.client.post(
+            "/repositories", json={"name": "graph-mismatch"}
+        ).json()
+        _, checkout_sha = self._create_repository_checkout(repository["id"])
+        registered_sha = "c" * 40
+        self.assertNotEqual(checkout_sha, registered_sha)
+        registered = self.client.post(
+            f"/repositories/{repository['id']}/revisions",
+            json={"commit_sha": registered_sha},
+        )
+        self.assertEqual(registered.status_code, 201)
+
+        response = self.client.post(
+            f"/repositories/{repository['id']}/revisions/{registered_sha}/graph"
+        )
+        self.assertEqual(response.status_code, 409)
+
+    def test_graph_endpoint_rejects_checkout_symlink(self):
+        repository = self.client.post(
+            "/repositories", json={"name": "graph-symlink"}
+        ).json()
+        checkout, commit_sha = self._create_repository_checkout(repository["id"])
+        registered = self.client.post(
+            f"/repositories/{repository['id']}/revisions",
+            json={"commit_sha": commit_sha},
+        )
+        self.assertEqual(registered.status_code, 201)
+
+        outside_root = Path(self.checkout_directory.name).parent / f"outside-{uuid4()}"
+        outside_root.mkdir()
+        self.addCleanup(shutil.rmtree, outside_root)
+        outside_checkout = outside_root / "checkout"
+        checkout.rename(outside_checkout)
+        os.symlink(outside_checkout, checkout)
+
+        response = self.client.post(
+            f"/repositories/{repository['id']}/revisions/{commit_sha}/graph"
+        )
+        self.assertEqual(response.status_code, 404)
 
     def test_rejects_blank_and_unexpected_repository_fields(self):
         blank = self.client.post("/repositories", json={"name": "   "})

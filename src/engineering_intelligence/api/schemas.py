@@ -36,3 +36,16 @@ class RevisionResponse(BaseModel):
     repository_id: UUID
     commit_sha: str
     created_at: datetime
+
+
+class GraphAnalysisResponse(BaseModel):
+    """Bounded summary of a graph built for one authorized revision."""
+
+    repository_id: UUID
+    commit_sha: str
+    snapshot_sha256: str
+    module_count: int
+    symbol_count: int
+    import_edge_count: int
+    import_resolution_counts: dict[str, int]
+    diagnostic_count: int
