@@ -7,9 +7,10 @@ not persist source or send it to an external service.
 from dataclasses import dataclass, field
 import hashlib
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import stat
 from typing import Iterable
+from uuid import UUID
 
 
 _ALLOWED_SUFFIXES = frozenset(
@@ -81,6 +82,7 @@ class IngestionLimits:
     max_file_bytes: int = 1_000_000
     max_total_bytes: int = 20_000_000
     max_entries: int = 50_000
+    max_git_metadata_bytes: int = 32_000_000
 
     def __post_init__(self) -> None:
         values = (
@@ -88,6 +90,7 @@ class IngestionLimits:
             self.max_file_bytes,
             self.max_total_bytes,
             self.max_entries,
+            self.max_git_metadata_bytes,
         )
         if any(
             not isinstance(value, int) or isinstance(value, bool) or value <= 0
@@ -113,11 +116,23 @@ class RepositorySnapshot:
     files: tuple[FileSnapshot, ...]
     sha256: str
     total_bytes: int
+    repository_id: UUID | None = None
+    revision_sha: str | None = None
 
 
 def _is_ignored_file(name: str) -> bool:
     lowered = name.lower()
     return lowered in _IGNORED_FILE_NAMES or lowered.startswith(_IGNORED_FILE_PREFIXES)
+
+
+def should_include_source_path(relative_path: str) -> bool:
+    """Apply the snapshot suffix, directory, and filename policy to a path."""
+    path = PurePosixPath(relative_path)
+    return (
+        not any(part in _IGNORED_DIRECTORIES for part in path.parts[:-1])
+        and not _is_ignored_file(path.name)
+        and path.suffix.lower() in _ALLOWED_SUFFIXES
+    )
 
 
 def _walk_error(error: OSError) -> None:

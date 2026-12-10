@@ -4,6 +4,7 @@ import ast
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Literal
+from uuid import UUID
 
 from engineering_intelligence.ingestion.snapshot import RepositorySnapshot
 
@@ -67,6 +68,9 @@ class ParsedSnapshot:
 
     modules: tuple[ParsedModule, ...]
     diagnostics: tuple[ParseDiagnostic, ...]
+    snapshot_sha256: str
+    repository_id: UUID | None
+    revision_sha: str | None
 
 
 def _module_name(path: str) -> str:
@@ -208,4 +212,10 @@ def parse_snapshot(snapshot: RepositorySnapshot) -> ParsedSnapshot:
 
     modules.sort(key=lambda item: item.path)
     diagnostics.sort(key=lambda item: (item.path, item.line or 0, item.column or 0))
-    return ParsedSnapshot(tuple(modules), tuple(diagnostics))
+    return ParsedSnapshot(
+        modules=tuple(modules),
+        diagnostics=tuple(diagnostics),
+        snapshot_sha256=snapshot.sha256,
+        repository_id=snapshot.repository_id,
+        revision_sha=snapshot.revision_sha,
+    )

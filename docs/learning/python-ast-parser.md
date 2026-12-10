@@ -30,7 +30,7 @@ Each file is parsed independently. A syntax or decoding error becomes a `ParseDi
 
 Python's built-in AST is a small, clear first parser and understands Python syntax for the interpreter version in use. Tree-sitter offers multi-language parsing and often recovers from syntax errors, but adds dependencies and language grammar/version choices. It is a reasonable next option once multi-language support is an explicit requirement.
 
-The current implementation parses `.py` and `.pyi` files only. It records class/function declarations and imports; it does not yet extract assignments, routes, calls, types, docstrings, or relationships between files. Line numbers are one-based. The results are not persisted or tied to an immutable Git revision, so they must not yet be treated as durable citations.
+The current implementation parses `.py` and `.pyi` files only. It records class/function declarations and imports; it does not yet extract assignments, routes, calls, types, or docstrings. Line numbers are one-based. `ParsedSnapshot` carries the repository/revision identity and snapshot digest when its input was created through `snapshot_git_revision`; Stage 4 uses that metadata to build a revision-scoped import graph. Neither parsed facts nor graph results are persisted, so they are not durable citations yet.
 
 ## Verification
 
@@ -40,7 +40,7 @@ Fixtures cover nested class/function scopes, decorators and line ranges, async f
 
 **Why use an AST instead of splitting source by blank lines or fixed line windows?** Syntax structure identifies declarations even when formatting changes, and AST nodes carry source locations. Text windows can split a function or join unrelated declarations.
 
-**Why record an import as evidence without claiming a dependency edge yet?** An import statement is a parser fact. Whether it resolves in this repository, is used, or creates a meaningful runtime dependency requires additional resolution and policy. Keeping those steps separate preserves provenance.
+**Why does the parser record an import before the graph resolves it?** The AST establishes the syntax fact and source location. Stage 4 applies repository/module context to create a resolved, missing, ambiguous, or invalid-relative edge. Keeping parsing and resolution separate preserves provenance and lets each stage be tested independently.
 
 **Why keep a syntax error local to its file?** One malformed file should not erase useful facts from all other files in the same snapshot. The diagnostic keeps the failure visible while valid modules still parse.
 
