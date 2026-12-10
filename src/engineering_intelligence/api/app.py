@@ -107,7 +107,13 @@ def create_app(
             repository_id=repository_id,
             commit_sha=payload.commit_sha,
         )
-        saved, created = create_revision(session, revision)
+        result = create_revision(session, revision, owner_id=principal.owner_id)
+        if result is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Repository not found",
+            )
+        saved, created = result
         if not created:
             response.status_code = status.HTTP_200_OK
         return RevisionResponse.model_validate(saved)
@@ -145,6 +151,7 @@ def create_app(
             session,
             revision.repository_id,
             revision.commit_sha,
+            owner_id=principal.owner_id,
         )
         if saved is None:
             raise HTTPException(

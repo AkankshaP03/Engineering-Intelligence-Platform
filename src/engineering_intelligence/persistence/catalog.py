@@ -1,6 +1,6 @@
 """Persistence operations for repository and revision domain records."""
 
-from typing import Tuple
+from typing import Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import select
@@ -64,8 +64,19 @@ def get_repository(
 def create_revision(
     session: Session,
     revision: Revision,
-) -> Tuple[Revision, bool]:
+    *,
+    owner_id: UUID,
+) -> Optional[Tuple[Revision, bool]]:
     """Create a revision idempotently; return the record and whether it was new."""
+    owned_repository_id = session.scalar(
+        select(RepositoryRow.id).where(
+            RepositoryRow.id == revision.repository_id,
+            RepositoryRow.owner_id == owner_id,
+        )
+    )
+    if owned_repository_id is None:
+        return None
+
     identity = (revision.repository_id, revision.commit_sha)
     existing = session.get(RevisionRow, identity)
     if existing is not None:
@@ -97,7 +108,17 @@ def get_revision(
     session: Session,
     repository_id: UUID,
     commit_sha: str,
-):
-    """Return a revision domain record, or None when it does not exist."""
-    row = session.get(RevisionRow, (repository_id, commit_sha))
+    *,
+    owner_id: UUID,
+) -> Optional[Revision]:
+    """Return a revision only when its repository belongs to the principal."""
+    row = session.scalar(
+        select(RevisionRow)
+        .join(RepositoryRow, RevisionRow.repository_id == RepositoryRow.id)
+        .where(
+            RevisionRow.repository_id == repository_id,
+            RevisionRow.commit_sha == commit_sha,
+            RepositoryRow.owner_id == owner_id,
+        )
+    )
     return _to_revision(row) if row is not None else None

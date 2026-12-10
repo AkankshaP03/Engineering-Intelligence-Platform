@@ -10,6 +10,12 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from engineering_intelligence.api.app import create_app
+from engineering_intelligence.domain.repositories import Repository, Revision
+from engineering_intelligence.persistence.catalog import (
+    create_repository,
+    create_revision,
+    get_revision,
+)
 from engineering_intelligence.persistence.database import Base
 from engineering_intelligence.persistence.models import RepositoryRow, RevisionRow
 
@@ -114,6 +120,45 @@ class RepositoryApiTests(unittest.TestCase):
         with self.session_factory() as session:
             revisions = session.scalar(select(func.count()).select_from(RevisionRow))
         self.assertEqual(revisions, 0)
+
+    def test_revision_persistence_requires_repository_owner(self):
+        repository = Repository.create("persistence-boundary", owner_id=self.owner_id)
+        revision = Revision(repository_id=repository.id, commit_sha="e" * 40)
+        other_owner_id = uuid4()
+
+        with self.session_factory() as session:
+            create_repository(session, repository)
+            unauthorized_create = create_revision(
+                session,
+                revision,
+                owner_id=other_owner_id,
+            )
+            unauthorized_read = get_revision(
+                session,
+                repository.id,
+                revision.commit_sha,
+                owner_id=other_owner_id,
+            )
+            authorized_create = create_revision(
+                session,
+                revision,
+                owner_id=self.owner_id,
+            )
+            authorized_read = get_revision(
+                session,
+                repository.id,
+                revision.commit_sha,
+                owner_id=self.owner_id,
+            )
+
+        self.assertIsNone(unauthorized_create)
+        self.assertIsNone(unauthorized_read)
+        self.assertIsNotNone(authorized_create)
+        self.assertTrue(authorized_create[1])
+        self.assertEqual(authorized_read, revision)
+        with self.session_factory() as session:
+            count = session.scalar(select(func.count()).select_from(RevisionRow))
+        self.assertEqual(count, 1)
 
     def test_rejects_blank_and_unexpected_repository_fields(self):
         blank = self.client.post("/repositories", json={"name": "   "})
