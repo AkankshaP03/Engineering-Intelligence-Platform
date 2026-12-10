@@ -9,6 +9,30 @@ from engineering_intelligence.parsing import parse_snapshot
 
 
 class PythonParserTests(unittest.TestCase):
+    def test_extracts_direct_name_calls_only_inside_test_functions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            test_path = root / "tests" / "test_calls.py"
+            test_path.parent.mkdir()
+            test_path.write_text(
+                "from service import run as execute\n"
+                "def test_work():\n"
+                "    execute()\n"
+                "    def helper():\n"
+                "        execute()\n"
+                "    helper()\n"
+                "def ordinary_function():\n"
+                "    execute()\n",
+                encoding="utf-8",
+            )
+
+            module = parse_snapshot(snapshot_repository(root)).modules[0]
+
+        self.assertEqual(
+            [(call.called_name, call.line, call.scope) for call in module.test_calls],
+            [("execute", 3, "test_work"), ("helper", 6, "test_work")],
+        )
+
     def test_extracts_modules_nested_symbols_decorators_and_async_functions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

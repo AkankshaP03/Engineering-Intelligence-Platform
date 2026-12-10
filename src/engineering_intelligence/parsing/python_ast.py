@@ -43,6 +43,15 @@ class ImportReference:
 
 
 @dataclass(frozen=True)
+class CallReference:
+    """A direct name call found inside a recognized test function."""
+
+    called_name: str
+    line: int
+    scope: str
+
+
+@dataclass(frozen=True)
 class ParseDiagnostic:
     """A syntax/encoding failure for one file; no source text is retained."""
 
@@ -63,6 +72,7 @@ class ParsedModule:
     symbols: tuple[ParsedSymbol, ...]
     imports: tuple[ImportReference, ...]
     source_sha256: str
+    test_calls: tuple[CallReference, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -74,6 +84,17 @@ class ParsedSnapshot:
     snapshot_sha256: str
     repository_id: UUID | None
     revision_sha: str | None
+
+
+def _is_test_module(path: str) -> bool:
+    source_path = PurePosixPath(path)
+    if source_path.suffix.lower() != ".py":
+        return False
+    return (
+        any(part.lower() in {"test", "tests"} for part in source_path.parts[:-1])
+        or source_path.name.startswith("test_")
+        or source_path.name.endswith("_test.py")
+    )
 
 
 def _module_name(path: str) -> str:
@@ -96,9 +117,11 @@ def _end_line(node: ast.AST) -> int:
 
 
 class _PythonFactsVisitor(ast.NodeVisitor):
-    def __init__(self) -> None:
+    def __init__(self, *, collect_test_calls: bool) -> None:
         self.symbols: list[ParsedSymbol] = []
         self.imports: list[ImportReference] = []
+        self.test_calls: list[CallReference] = []
+        self.collect_test_calls = collect_test_calls
         self.scope: list[str] = []
 
     def _qualified_name(self, name: str) -> str:
@@ -165,6 +188,22 @@ class _PythonFactsVisitor(ast.NodeVisitor):
             )
         )
 
+    def visit_Call(self, node: ast.Call) -> None:
+        if (
+            self.collect_test_calls
+            and self.scope
+            and self.scope[-1].startswith("test")
+            and isinstance(node.func, ast.Name)
+        ):
+            self.test_calls.append(
+                CallReference(
+                    called_name=node.func.id,
+                    line=node.lineno,
+                    scope=".".join(self.scope),
+                )
+            )
+        self.generic_visit(node)
+
 
 def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, ParseDiagnostic | None]:
     try:
@@ -184,10 +223,11 @@ def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, Parse
             message="source encoding could not be decoded",
         )
 
-    visitor = _PythonFactsVisitor()
+    visitor = _PythonFactsVisitor(collect_test_calls=_is_test_module(path))
     visitor.visit(tree)
     visitor.symbols.sort(key=lambda item: (item.start_line, item.end_line, item.qualified_name))
     visitor.imports.sort(key=lambda item: (item.line, item.scope or ""))
+    visitor.test_calls.sort(key=lambda item: (item.line, item.scope, item.called_name))
     line_count = max(1, len(content.splitlines()))
     return (
         ParsedModule(
@@ -198,6 +238,7 @@ def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, Parse
             symbols=tuple(visitor.symbols),
             imports=tuple(visitor.imports),
             source_sha256=hashlib.sha256(content).hexdigest(),
+            test_calls=tuple(visitor.test_calls),
         ),
         None,
     )

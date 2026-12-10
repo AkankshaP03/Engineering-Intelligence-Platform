@@ -1,0 +1,22 @@
+{
+  "changed_path": "src/payments.py",
+  "base_files": {
+    "src/__init__.py": "",
+    "src/payments.py": "DEFAULT_CURRENCY = 'USD'\ndef charge(total):\n    return round(total, 2)\ndef receipt_label(total):\n    return f'{total} USD'\n",
+    "src/billing.py": "from src.payments import charge\ndef create_invoice(total):\n    return charge(total)\n",
+    "src/identity.py": "def verify(token):\n    return bool(token)\n",
+    "tests/test_checkout.py": "from src.payments import charge\ndef test_charge():\n    assert charge(2) == 2\n",
+    "tests/test_unused_import.py": "from src.payments import charge\ndef test_arithmetic():\n    assert 1 + 1 == 2\n",
+    "tests/test_receipt.py": "from src.payments import DEFAULT_CURRENCY\ndef test_currency():\n    assert DEFAULT_CURRENCY == 'USD'\n",
+    "tests/test_billing.py": "from src.billing import create_invoice\ndef test_invoice():\n    assert create_invoice(2) == 2\n",
+    "tests/test_identity.py": "from src.identity import verify\ndef test_verify():\n    assert verify('token')\n"
+  },
+  "head_changes": {
+    "src/payments.py": "DEFAULT_CURRENCY = 'USD'\ndef charge(total):\n    return round(total * 1.1, 2)\ndef receipt_label(total):\n    return f'{total} USD'\n"
+  },
+  "relevant_test_paths": [
+    "tests/test_checkout.py",
+    "tests/test_billing.py"
+  ],
+  "notes": "The unused-import test imports charge without calling it. The billing test calls create_invoice, which reaches charge indirectly."
+}

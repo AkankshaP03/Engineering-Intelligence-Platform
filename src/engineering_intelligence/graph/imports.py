@@ -7,6 +7,7 @@ from uuid import UUID
 
 from engineering_intelligence.domain.repositories import Repository, Revision
 from engineering_intelligence.parsing.python_ast import (
+    CallReference,
     ImportReference,
     ParseDiagnostic,
     ParsedSnapshot,
@@ -36,6 +37,7 @@ class ModuleNode:
     end_line: int
     symbols: tuple[ParsedSymbol, ...]
     source_sha256: str
+    test_calls: tuple[CallReference, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -190,6 +192,7 @@ def build_import_graph(
             end_line=module.end_line,
             symbols=module.symbols,
             source_sha256=module.source_sha256,
+            test_calls=module.test_calls,
         )
         for module in parsed_snapshot.modules
     )

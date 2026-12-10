@@ -17,6 +17,7 @@ from engineering_intelligence.parsing import parse_snapshot
 
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "changeguard_test_impact.json"
+CALL_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "changeguard_test_calls.json"
 
 
 @unittest.skipUnless(shutil.which("git"), "Git is required for ChangeGuard fixture")
@@ -91,6 +92,52 @@ class ChangeGuardEvaluationTests(unittest.TestCase):
         self.assertEqual(symbol_metrics.precision, 1.0)
         self.assertEqual(symbol_metrics.recall, 0.5)
         self.assertEqual(symbol_metrics.f1, 2 / 3)
+
+    def test_test_call_evidence_filters_imports_without_direct_calls(self):
+        fixture = json.loads(CALL_FIXTURE_PATH.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._git(root, "init", "--quiet")
+            self._git(root, "config", "user.name", "EIP evaluation")
+            self._git(root, "config", "user.email", "eip-eval@example.invalid")
+            self._write_files(root, fixture["base_files"])
+            self._git(root, "add", "--all")
+            self._git(root, "commit", "--quiet", "-m", "base fixture")
+            repository = Repository.create("changeguard-test-call-eval", repository_id=uuid4())
+            base = self._build_graph(root, repository)
+
+            self._write_files(root, fixture["head_changes"])
+            self._git(root, "add", "--all")
+            self._git(root, "commit", "--quiet", "-m", "change payment logic")
+            head = self._build_graph(root, repository)
+            report = compare_graphs(base, head)
+
+        labels = fixture["relevant_test_paths"]
+        module_metrics = evaluate_test_impact(
+            (candidate.test_path for candidate in report.test_candidates), labels
+        )
+        symbol_metrics = evaluate_test_impact(
+            (candidate.test_path for candidate in report.symbol_test_candidates), labels
+        )
+        call_metrics = evaluate_test_impact(
+            (candidate.test_path for candidate in report.test_call_candidates), labels
+        )
+
+        self.assertEqual(module_metrics.false_positives, 2)
+        self.assertEqual(symbol_metrics.false_positives, 1)
+        self.assertEqual(call_metrics.true_positives, 1)
+        self.assertEqual(call_metrics.false_positives, 0)
+        self.assertEqual(call_metrics.false_negatives, 1)
+        self.assertEqual(call_metrics.precision, 1.0)
+        self.assertEqual(call_metrics.recall, 0.5)
+        self.assertEqual(call_metrics.f1, 2 / 3)
+        self.assertEqual(
+            {
+                candidate.test_path
+                for candidate in report.test_call_candidates
+            },
+            {"tests/test_checkout.py"},
+        )
 
 
 if __name__ == "__main__":
