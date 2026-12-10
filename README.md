@@ -24,9 +24,10 @@ Implemented:
 - An offline ChangeGuard comparison that reports added, removed, or modified modules and symbols, with static importer evidence from both base and head revisions.
 - A local BM25 baseline over commit-bound snapshots, returning ranked file/line chunks and retrieval metrics over a small labeled fixture dataset.
 - A source-grounded Q&A context builder with bounded evidence, `[S#]` citations, explicit provider interface, and citation-reference validation. No model provider is configured.
+- Source-neutral RootCause event records and deterministic incident timelines correlating same-repository operational evidence by time and marking exact revision matches.
 - Integration tests using isolated SQLite databases.
 
-Not implemented yet: authentication/authorization, graph persistence, call relationships, GitHub PR integration, dense/hybrid retrieval, reranking, a model provider, RootCause incident ingestion, or deployment. Snapshot ingestion, parsing, import graph construction, impact comparison, BM25 search, and answer context assembly are in-process operations and do not persist source or graph data. Citation validation checks source IDs, not whether a source entails each answer claim. The API is a local development API and must not be exposed to a network before access control is added.
+Not implemented yet: authentication/authorization, graph persistence, call relationships, GitHub PR integration, dense/hybrid retrieval, reranking, a model provider, vendor-specific log/CI/deployment ingestion, historical incident retrieval, root-cause hypotheses, or deployment. Snapshot ingestion, parsing, import graph construction, impact comparison, BM25 search, answer context assembly, and incident timeline construction are in-process operations and do not persist source or graph data. Citation validation checks source IDs, not whether a source entails each answer claim. The API is a local development API and must not be exposed to a network before access control is added.
 
 ## Requirements and local setup
 
@@ -60,6 +61,6 @@ See the [architecture overview](docs/architecture/overview.md), [ADRs](docs/adr/
 
 ## Development status
 
-The shared domain, repository/revision API and persistence, bounded snapshot ingestion, Python AST parser, revision-aware import graph, offline ChangeGuard report, BM25 retrieval baseline, and source-grounded Q&A context/citation layer are implemented. The retrieval baseline is validated on a small synthetic labeled fixture and is not a claim of performance on real repositories. Q&A has no configured model provider.
+The shared domain, repository/revision API and persistence, bounded snapshot ingestion, Python AST parser, revision-aware import graph, offline ChangeGuard report, BM25 retrieval baseline, source-grounded Q&A context/citation layer, and first RootCause timeline are implemented. The retrieval baseline is validated on a small synthetic labeled fixture and is not a claim of performance on real repositories. Q&A has no configured model provider, and RootCause has no vendor ingestion or root-cause generation.
 
 The reference repository is for study and comparison only; it is not this project's codebase.
