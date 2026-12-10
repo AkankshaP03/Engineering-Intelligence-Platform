@@ -45,7 +45,7 @@ Errors avoid returning local absolute paths or source contents. The graph respon
 
 ## Trade-offs and next boundary
 
-The request is synchronous and recomputes the snapshot, parse, and graph on each call. This keeps the first end-to-end contract simple and avoids premature queue/cache infrastructure, but repeats work and can increase request latency. Graphs are not persisted; the response is a summary rather than a reusable search index. The next product slice should add measured, owner-scoped graph persistence and retrieval, then consider a worker queue if indexing latency warrants it.
+The request is synchronous and recomputes the snapshot, parse, and graph on each POST. Stage 11 now persists the revision-bound graph metadata as an owner-scoped JSON artifact, and GET returns its summary without reading the checkout. This keeps the first end-to-end contract simple and avoids premature queue/cache infrastructure, but repeats work and can increase request latency. The JSON artifact must be deserialized as a whole and is not yet a selective graph search index. Consider a worker queue only if measured indexing latency warrants it.
 
 Five API integration tests cover successful revision-bound analysis, authorization/registration failures, fail-closed checkout configuration, a checkout that does not match the registered SHA, and rejection of a symlink checkout. The complete suite passes with 66 tests and 9 subtests. The exact stage row and current results are in `docs/roadmap.md`.
 
