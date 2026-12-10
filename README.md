@@ -23,9 +23,10 @@ Implemented:
 - Commit-bound snapshots that verify the selected Git HEAD, source paths, and blob hashes; revision-scoped Python module graphs with resolved, missing, ambiguous, and invalid-relative import statuses.
 - An offline ChangeGuard comparison that reports added, removed, or modified modules and symbols, with static importer evidence from both base and head revisions.
 - A local BM25 baseline over commit-bound snapshots, returning ranked file/line chunks and retrieval metrics over a small labeled fixture dataset.
+- A source-grounded Q&A context builder with bounded evidence, `[S#]` citations, explicit provider interface, and citation-reference validation. No model provider is configured.
 - Integration tests using isolated SQLite databases.
 
-Not implemented yet: authentication/authorization, graph persistence, call relationships, GitHub PR integration, dense/hybrid retrieval, reranking, LLM integration, incident ingestion, or deployment. Snapshot ingestion, parsing, import graph construction, impact comparison, and BM25 search are in-process operations and do not persist source or graph data. The API is a local development API and must not be exposed to a network before access control is added.
+Not implemented yet: authentication/authorization, graph persistence, call relationships, GitHub PR integration, dense/hybrid retrieval, reranking, a model provider, RootCause incident ingestion, or deployment. Snapshot ingestion, parsing, import graph construction, impact comparison, BM25 search, and answer context assembly are in-process operations and do not persist source or graph data. Citation validation checks source IDs, not whether a source entails each answer claim. The API is a local development API and must not be exposed to a network before access control is added.
 
 ## Requirements and local setup
 
@@ -59,6 +60,6 @@ See the [architecture overview](docs/architecture/overview.md), [ADRs](docs/adr/
 
 ## Development status
 
-The shared domain, repository/revision API and persistence, bounded snapshot ingestion, Python AST parser, revision-aware import graph, offline ChangeGuard report, and BM25 retrieval baseline are implemented. The retrieval baseline is validated on a small synthetic labeled fixture and is not a claim of performance on real repositories.
+The shared domain, repository/revision API and persistence, bounded snapshot ingestion, Python AST parser, revision-aware import graph, offline ChangeGuard report, BM25 retrieval baseline, and source-grounded Q&A context/citation layer are implemented. The retrieval baseline is validated on a small synthetic labeled fixture and is not a claim of performance on real repositories. Q&A has no configured model provider.
 
 The reference repository is for study and comparison only; it is not this project's codebase.
