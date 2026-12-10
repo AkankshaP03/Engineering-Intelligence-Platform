@@ -18,6 +18,9 @@ from engineering_intelligence.parsing import parse_snapshot
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "changeguard_test_impact.json"
 CALL_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "changeguard_test_calls.json"
+EDGE_CASE_FIXTURE_PATH = (
+    Path(__file__).parent / "fixtures" / "changeguard_test_impact_edge_cases.json"
+)
 
 
 @unittest.skipUnless(shutil.which("git"), "Git is required for ChangeGuard fixture")
@@ -167,6 +170,96 @@ class ChangeGuardEvaluationTests(unittest.TestCase):
             },
             {"tests/test_billing.py"},
         )
+
+    def test_multiscenario_corpus_measures_alias_shadow_and_path_depth(self):
+        baseline = json.loads(CALL_FIXTURE_PATH.read_text(encoding="utf-8"))
+        edge_cases = json.loads(EDGE_CASE_FIXTURE_PATH.read_text(encoding="utf-8"))
+        fixtures = [
+            {"name": "direct_and_one_hop", **baseline},
+            *edge_cases["cases"],
+        ]
+        signal_totals = {
+            signal: {"tp": 0, "fp": 0, "fn": 0}
+            for signal in ("module", "symbol", "direct_call", "one_hop", "combined")
+        }
+
+        for fixture in fixtures:
+            with self.subTest(case=fixture["name"]), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self._git(root, "init", "--quiet")
+                self._git(root, "config", "user.name", "EIP evaluation")
+                self._git(root, "config", "user.email", "eip-eval@example.invalid")
+                self._write_files(root, fixture["base_files"])
+                self._git(root, "add", "--all")
+                self._git(root, "commit", "--quiet", "-m", "base fixture")
+                repository = Repository.create(
+                    f"changeguard-{fixture['name']}", repository_id=uuid4()
+                )
+                base = self._build_graph(root, repository)
+
+                self._write_files(root, fixture["head_changes"])
+                self._git(root, "add", "--all")
+                self._git(root, "commit", "--quiet", "-m", "change target")
+                head = self._build_graph(root, repository)
+                report = compare_graphs(base, head)
+
+            candidates = {
+                "module": {item.test_path for item in report.test_candidates},
+                "symbol": {
+                    item.test_path for item in report.symbol_test_candidates
+                },
+                "direct_call": {
+                    item.test_path for item in report.test_call_candidates
+                },
+                "one_hop": {
+                    item.test_path for item in report.test_call_path_candidates
+                },
+            }
+            candidates["combined"] = (
+                candidates["direct_call"] | candidates["one_hop"]
+            )
+            expected = {
+                signal: set(paths)
+                for signal, paths in fixture["expected_candidate_paths"].items()
+            }
+            self.assertEqual(candidates, expected)
+
+            for signal, paths in candidates.items():
+                metrics = evaluate_test_impact(
+                    paths,
+                    fixture["relevant_test_paths"],
+                )
+                signal_totals[signal]["tp"] += metrics.true_positives
+                signal_totals[signal]["fp"] += metrics.false_positives
+                signal_totals[signal]["fn"] += metrics.false_negatives
+
+        expected_totals = {
+            "module": (2, 3, 2),
+            "symbol": (2, 2, 2),
+            "direct_call": (2, 1, 2),
+            "one_hop": (1, 0, 3),
+            "combined": (3, 1, 1),
+        }
+        expected_metrics = {
+            "module": (0.4, 0.5, 4 / 9),
+            "symbol": (0.5, 0.5, 0.5),
+            "direct_call": (2 / 3, 0.5, 4 / 7),
+            "one_hop": (1.0, 0.25, 0.4),
+            "combined": (0.75, 0.75, 0.75),
+        }
+        for signal, totals in signal_totals.items():
+            with self.subTest(signal=signal):
+                self.assertEqual(
+                    (totals["tp"], totals["fp"], totals["fn"]),
+                    expected_totals[signal],
+                )
+                precision = totals["tp"] / (totals["tp"] + totals["fp"])
+                recall = totals["tp"] / (totals["tp"] + totals["fn"])
+                f1 = 2 * precision * recall / (precision + recall)
+                for actual, expected_metric in zip(
+                    (precision, recall, f1), expected_metrics[signal]
+                ):
+                    self.assertAlmostEqual(actual, expected_metric)
 
 
 if __name__ == "__main__":

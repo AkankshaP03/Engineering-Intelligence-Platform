@@ -18,5 +18,22 @@
     "tests/test_checkout.py",
     "tests/test_billing.py"
   ],
+  "expected_candidate_paths": {
+    "module": [
+      "tests/test_checkout.py",
+      "tests/test_receipt.py",
+      "tests/test_unused_import.py"
+    ],
+    "symbol": [
+      "tests/test_checkout.py",
+      "tests/test_unused_import.py"
+    ],
+    "direct_call": ["tests/test_checkout.py"],
+    "one_hop": ["tests/test_billing.py"],
+    "combined": [
+      "tests/test_billing.py",
+      "tests/test_checkout.py"
+    ]
+  },
   "notes": "The unused-import test imports charge without calling it. The billing test calls create_invoice, which reaches charge indirectly."
 }
