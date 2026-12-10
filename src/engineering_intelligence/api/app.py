@@ -5,6 +5,10 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, HTTPException, Response, status
 from sqlalchemy.orm import Session, sessionmaker
 
+from engineering_intelligence.api.security import (
+    AuthenticatedPrincipal,
+    authentication_dependency,
+)
 from engineering_intelligence.api.schemas import (
     RepositoryCreate,
     RepositoryResponse,
@@ -23,6 +27,8 @@ from engineering_intelligence.persistence.database import SessionLocal, get_sess
 
 def create_app(
     session_factory: sessionmaker = SessionLocal,
+    *,
+    api_tokens: dict[str, UUID] | None = None,
 ) -> FastAPI:
     """Create the API with an injectable session factory for tests."""
     app = FastAPI(
@@ -38,6 +44,7 @@ def create_app(
             yield session
 
     app.dependency_overrides[get_session] = request_session
+    require_principal = authentication_dependency(api_tokens)
 
     @app.get("/health", tags=["system"])
     def health():
@@ -51,9 +58,10 @@ def create_app(
     )
     def post_repository(
         payload: RepositoryCreate,
+        principal: AuthenticatedPrincipal = Depends(require_principal),
         session: Session = Depends(get_session),
     ):
-        repository = Repository.create(payload.name)
+        repository = Repository.create(payload.name, owner_id=principal.owner_id)
         saved = create_repository(session, repository)
         return RepositoryResponse.model_validate(saved)
 
@@ -64,9 +72,10 @@ def create_app(
     )
     def read_repository(
         repository_id: UUID,
+        principal: AuthenticatedPrincipal = Depends(require_principal),
         session: Session = Depends(get_session),
     ):
-        repository = get_repository(session, repository_id)
+        repository = get_repository(session, repository_id, owner_id=principal.owner_id)
         if repository is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -84,9 +93,10 @@ def create_app(
         repository_id: UUID,
         payload: RevisionCreate,
         response: Response,
+        principal: AuthenticatedPrincipal = Depends(require_principal),
         session: Session = Depends(get_session),
     ):
-        repository = get_repository(session, repository_id)
+        repository = get_repository(session, repository_id, owner_id=principal.owner_id)
         if repository is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -110,8 +120,15 @@ def create_app(
     def read_revision(
         repository_id: UUID,
         commit_sha: str,
+        principal: AuthenticatedPrincipal = Depends(require_principal),
         session: Session = Depends(get_session),
     ):
+        repository = get_repository(session, repository_id, owner_id=principal.owner_id)
+        if repository is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Repository not found",
+            )
         # Apply the same full-hash rule to path parameters as request bodies.
         try:
             revision = Revision(
