@@ -38,6 +38,7 @@ class ModuleNode:
     symbols: tuple[ParsedSymbol, ...]
     source_sha256: str
     test_calls: tuple[CallReference, ...] = ()
+    imported_calls: tuple[CallReference, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -193,6 +194,7 @@ def build_import_graph(
             symbols=module.symbols,
             source_sha256=module.source_sha256,
             test_calls=module.test_calls,
+            imported_calls=module.imported_calls,
         )
         for module in parsed_snapshot.modules
     )

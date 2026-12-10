@@ -122,6 +122,19 @@ class ChangeGuardEvaluationTests(unittest.TestCase):
         call_metrics = evaluate_test_impact(
             (candidate.test_path for candidate in report.test_call_candidates), labels
         )
+        path_metrics = evaluate_test_impact(
+            (candidate.test_path for candidate in report.test_call_path_candidates),
+            labels,
+        )
+        combined_call_metrics = evaluate_test_impact(
+            {
+                candidate.test_path for candidate in report.test_call_candidates
+            }
+            | {
+                candidate.test_path for candidate in report.test_call_path_candidates
+            },
+            labels,
+        )
 
         self.assertEqual(module_metrics.false_positives, 2)
         self.assertEqual(symbol_metrics.false_positives, 1)
@@ -131,12 +144,28 @@ class ChangeGuardEvaluationTests(unittest.TestCase):
         self.assertEqual(call_metrics.precision, 1.0)
         self.assertEqual(call_metrics.recall, 0.5)
         self.assertEqual(call_metrics.f1, 2 / 3)
+        self.assertEqual(path_metrics.true_positives, 1)
+        self.assertEqual(path_metrics.false_positives, 0)
+        self.assertEqual(path_metrics.false_negatives, 1)
+        self.assertEqual(path_metrics.precision, 1.0)
+        self.assertEqual(path_metrics.recall, 0.5)
+        self.assertEqual(path_metrics.f1, 2 / 3)
+        self.assertEqual(combined_call_metrics.precision, 1.0)
+        self.assertEqual(combined_call_metrics.recall, 1.0)
+        self.assertEqual(combined_call_metrics.f1, 1.0)
         self.assertEqual(
             {
                 candidate.test_path
                 for candidate in report.test_call_candidates
             },
             {"tests/test_checkout.py"},
+        )
+        self.assertEqual(
+            {
+                candidate.test_path
+                for candidate in report.test_call_path_candidates
+            },
+            {"tests/test_billing.py"},
         )
 
 

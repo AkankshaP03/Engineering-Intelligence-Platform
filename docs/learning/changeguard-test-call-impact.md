@@ -35,7 +35,7 @@ The direct-call signal removes the unused-import false positive in this fixture.
 
 ## Verification and model answers
 
-The parser test covers alias capture and exclusion of calls outside a test function. The ChangeGuard fixture compares all three candidate signals. The authenticated API test checks readback of call evidence from persisted graph artifacts. A persistence regression test confirms older graph JSON without `test_calls` decodes with an empty tuple. The complete suite passes: 75 tests and 9 subtests.
+The parser test covers alias capture and exclusion of calls outside a test function. Stage 16 adds imported name-call facts for service functions and retains them in persisted graph artifacts. A persistence regression test confirms older graph JSON without call fields decodes with empty tuples. The Stage 15 full suite passed: 75 tests and 9 subtests.
 
 - The Stage 14 false positive occurs because import presence is not call presence; direct call evidence can filter that case.
 - Recall stays at 0.50 because the billing test calls an intermediate service, not the changed payment function.
