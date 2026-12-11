@@ -60,3 +60,8 @@ Two API integration tests cover a complete base/head workflow, changed modules/s
 **What would be needed to claim test impact?** Add typed test-to-symbol relationships or a documented heuristic, evaluate it on labeled repositories/PRs, and present those results separately from import facts.
 
 **When should the storage format change?** Measure graph payload sizes and query latency first. If deserializing complete artifacts dominates comparison, evaluate normalized relational tables or another graph representation on the same workload.
+
+
+## Stage 19 response field
+
+The report now includes `test_call_two_hop_candidates` and `test_call_two_hop_candidate_count`. Each candidate identifies both intermediate modules and symbols, the changed module and symbol, and base/head import and call line numbers for the test and each intermediate. Its evidence scope is `two_hop_static_test_call_path`. The list uses the endpoint's existing response limit and contributes to the `truncated` flag. This is static evidence, not test execution or coverage.

@@ -27,6 +27,7 @@ from engineering_intelligence.api.schemas import (
     TestImpactResponse,
     TestCallImpactResponse,
     TestCallPathImpactResponse,
+    TestCallTwoHopImpactResponse,
 )
 from engineering_intelligence.domain.repositories import Repository, Revision
 from engineering_intelligence.graph import (
@@ -419,6 +420,7 @@ def create_app(
             symbol_test_candidate_count=len(report.symbol_test_candidates),
             test_call_candidate_count=len(report.test_call_candidates),
             test_call_path_candidate_count=len(report.test_call_path_candidates),
+            test_call_two_hop_candidate_count=len(report.test_call_two_hop_candidates),
             changed_modules=[
                 ModuleChangeResponse.model_validate(change, from_attributes=True)
                 for change in report.changed_modules[:limit]
@@ -449,6 +451,12 @@ def create_app(
                 )
                 for candidate in report.test_call_path_candidates[:limit]
             ],
+            test_call_two_hop_candidates=[
+                TestCallTwoHopImpactResponse.model_validate(
+                    candidate, from_attributes=True
+                )
+                for candidate in report.test_call_two_hop_candidates[:limit]
+            ],
             truncated=(
                 len(report.changed_modules) > limit
                 or len(report.changed_symbols) > limit
@@ -457,6 +465,7 @@ def create_app(
                 or len(report.symbol_test_candidates) > limit
                 or len(report.test_call_candidates) > limit
                 or len(report.test_call_path_candidates) > limit
+                or len(report.test_call_two_hop_candidates) > limit
             ),
         )
 

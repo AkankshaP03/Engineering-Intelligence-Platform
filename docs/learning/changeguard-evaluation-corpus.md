@@ -34,7 +34,7 @@ The evaluation test asserts expected paths per repository before aggregating cou
 
 ## Stage 18: local function binding filter
 
-The shadowed-name false positive came from treating every matching call spelling as the imported function. The parser now collects conservative bindings within each named function scope: arguments, assignment targets, and nested declarations. It marks a call as shadowed when its spelling is bound locally. ChangeGuard skips those calls for direct test-call and one-intermediate path evidence, while retaining module and import evidence.
+The shadowed-name false positive came from treating every matching call spelling as the imported function. The parser now collects conservative bindings within each named function scope: arguments, assignment targets, and nested declarations. It marks a call as shadowed when its spelling is bound locally. ChangeGuard skips those calls for direct test-call and path evidence, while retaining module and import evidence.
 
 The nine-test corpus still yields module P=0.40/R=0.50 and changed-symbol import P=0.50/R=0.50. Direct-call results become TP=2, FP=0, FN=2 (P=1.00, R=0.50, F1=0.67); one-hop remains TP=1, FP=0, FN=3 (P=1.00, R=0.25, F1=0.40); combined direct-call and one-hop becomes TP=3, FP=0, FN=1 (P=1.00, R=0.75, F1=0.86). The evaluation also asserts the saved Stage 17 candidate sets and metrics, so the comparison is reproducible.
 
@@ -43,3 +43,12 @@ This is intentionally partial static binding analysis. It does not implement Pyt
 Focused parser/evaluation checks: 9 passed and 8 subtests passed. Full suite: 77 passed and 17 subtests passed.
 
 Before increasing path depth, grow the corpus with independently labeled repositories and test cases for aliases, shadowing, helper functions, class methods, and ambiguous imports. Compare recall gains with new false positives and analysis cost. Keep any future call-depth or runtime-coverage signal separate from current static evidence.
+
+
+## Stage 19: two-intermediate paths
+
+The test in the depth-two scenario calls `submit`, which calls `get_total`, which calls the changed `charge` function. Stage 19 reports this in a separate two-hop signal with both intermediate module/symbol identities and source-line evidence. The prior one-hop rule and the Stage 17 historical totals remain unchanged.
+
+Across the same synthetic corpus, the two-hop signal yields TP=1, FP=0, FN=3 (P=1.00, R=0.25, F1=0.40). The union of direct-call, one-hop, and two-hop candidates yields TP=4, FP=0, FN=0 (P/R/F1=1.00/1.00/1.00). This set is small and synthetic; it does not establish general accuracy, runtime execution, or test coverage.
+
+See `changeguard-two-hop-test-impact.md` for implementation boundaries and the learning check.

@@ -67,6 +67,14 @@ class ChangeImpactApiTests(unittest.TestCase):
             "def serve():\n    return normalize('ready')\n",
             encoding="utf-8",
         )
+        (checkout / "billing.py").write_text(
+            "from helpers import normalize\n\ndef get_total():\n    return normalize('ready')\n",
+            encoding="utf-8",
+        )
+        (checkout / "orders.py").write_text(
+            "from billing import get_total\n\ndef submit():\n    return get_total()\n",
+            encoding="utf-8",
+        )
         helpers = checkout / "helpers.py"
         helpers.write_text(
             "def normalize(value):\n    return value.strip()\n",
@@ -78,13 +86,15 @@ class ChangeImpactApiTests(unittest.TestCase):
             "from helpers import normalize\n\n"
             "def test_normalize():\n    assert normalize(' x ') == 'x'\n\n"
             "from app import serve\n\n"
-            "def test_serve():\n    assert serve() == 'ready'\n",
+            "def test_serve():\n    assert serve() == 'ready'\n\n"
+            "from orders import submit\n\n"
+            "def test_submit():\n    assert submit() == 'ready'\n",
             encoding="utf-8",
         )
         self._git(checkout, "init", "--quiet")
         self._git(checkout, "config", "user.name", "EIP ChangeGuard test")
         self._git(checkout, "config", "user.email", "eip-changeguard@example.invalid")
-        self._git(checkout, "add", "app.py", "helpers.py", "tests/test_helpers.py")
+        self._git(checkout, "add", "app.py", "helpers.py", "billing.py", "orders.py", "tests/test_helpers.py")
         self._git(checkout, "commit", "--quiet", "-m", "base fixture")
         return checkout, self._git(checkout, "rev-parse", "HEAD")
 
@@ -132,8 +142,8 @@ class ChangeImpactApiTests(unittest.TestCase):
         self.assertEqual(report["changed_symbol_count"], 1)
         self.assertEqual(report["changed_symbols"][0]["qualified_name"], "normalize")
         self.assertEqual(report["changed_symbols"][0]["change"], "modified")
-        self.assertEqual(report["import_impact_count"], 4)
-        self.assertEqual(len(report["import_impacts"]), 4)
+        self.assertEqual(report["import_impact_count"], 6)
+        self.assertEqual(len(report["import_impacts"]), 6)
         self.assertFalse(report["truncated"])
         self.assertEqual(
             {item["revision_side"] for item in report["import_impacts"]},
@@ -178,6 +188,27 @@ class ChangeImpactApiTests(unittest.TestCase):
         self.assertEqual(
             path_candidate["evidence_scope"], "one_hop_static_test_call_path"
         )
+        self.assertEqual(report["test_call_two_hop_candidate_count"], 1)
+        two_hop = report["test_call_two_hop_candidates"][0]
+        self.assertEqual(two_hop["test_path"], "tests/test_helpers.py")
+        self.assertEqual(two_hop["first_intermediate_module_path"], "orders.py")
+        self.assertEqual(two_hop["first_intermediate_symbol"], "submit")
+        self.assertEqual(two_hop["second_intermediate_module_path"], "billing.py")
+        self.assertEqual(two_hop["second_intermediate_symbol"], "get_total")
+        self.assertEqual(two_hop["changed_symbol"], "normalize")
+        self.assertEqual(two_hop["base_test_import_lines"], [11])
+        self.assertEqual(two_hop["head_test_import_lines"], [11])
+        self.assertEqual(two_hop["base_test_call_lines"], [14])
+        self.assertEqual(two_hop["head_test_call_lines"], [14])
+        self.assertEqual(two_hop["base_first_intermediate_import_lines"], [1])
+        self.assertEqual(two_hop["head_first_intermediate_import_lines"], [1])
+        self.assertEqual(two_hop["base_first_intermediate_call_lines"], [4])
+        self.assertEqual(two_hop["head_first_intermediate_call_lines"], [4])
+        self.assertEqual(two_hop["base_second_intermediate_import_lines"], [1])
+        self.assertEqual(two_hop["head_second_intermediate_import_lines"], [1])
+        self.assertEqual(two_hop["base_second_intermediate_call_lines"], [4])
+        self.assertEqual(two_hop["head_second_intermediate_call_lines"], [4])
+        self.assertEqual(two_hop["evidence_scope"], "two_hop_static_test_call_path")
         limited = self.client.post(
             f"/repositories/{repository['id']}/change-impact?limit=1",
             json={"base_commit_sha": base_sha, "head_commit_sha": head_sha},
