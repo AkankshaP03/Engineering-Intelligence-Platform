@@ -107,6 +107,31 @@ class OneHopTestCallPathCandidate:
 
 
 @dataclass(frozen=True)
+class TwoHopTestCallPathCandidate:
+    """A test call that reaches a changed function through two imported functions."""
+
+    test_path: str
+    first_intermediate_module_path: str
+    first_intermediate_symbol: str
+    second_intermediate_module_path: str
+    second_intermediate_symbol: str
+    changed_module_path: str
+    changed_symbol: str
+    base_test_import_lines: tuple[int, ...]
+    head_test_import_lines: tuple[int, ...]
+    base_test_call_lines: tuple[int, ...]
+    head_test_call_lines: tuple[int, ...]
+    base_first_intermediate_import_lines: tuple[int, ...]
+    head_first_intermediate_import_lines: tuple[int, ...]
+    base_first_intermediate_call_lines: tuple[int, ...]
+    head_first_intermediate_call_lines: tuple[int, ...]
+    base_second_intermediate_import_lines: tuple[int, ...]
+    head_second_intermediate_import_lines: tuple[int, ...]
+    base_second_intermediate_call_lines: tuple[int, ...]
+    head_second_intermediate_call_lines: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class ChangeImpactReport:
     """Deterministic, static impact evidence between two repository revisions."""
 
@@ -120,6 +145,7 @@ class ChangeImpactReport:
     symbol_test_candidates: tuple[SymbolTestImpactCandidate, ...]
     test_call_candidates: tuple[TestCallImpactCandidate, ...]
     test_call_path_candidates: tuple[OneHopTestCallPathCandidate, ...]
+    test_call_two_hop_candidates: tuple[TwoHopTestCallPathCandidate, ...]
 
 
 def _symbol_map(graph: CodeGraph) -> dict[tuple[str, str, str], tuple[str, ParsedSymbol]]:
@@ -506,6 +532,124 @@ def _test_call_path_candidates(
     )
 
 
+def _two_hop_test_call_paths(
+    graph: CodeGraph,
+    side: RevisionSide,
+    changed_by_path: dict[str, set[str]],
+) -> dict[tuple[str, str, str, str, str, str, str], dict[RevisionSide, dict[str, set[int]]]]:
+    """Find test → function → function → changed function paths."""
+    modules_by_path = {module.path: module for module in graph.modules}
+    imports_by_source: dict[str, list[ImportEdge]] = {}
+    for edge in graph.import_edges:
+        if edge.resolution_status == "resolved" and edge.target_path is not None:
+            imports_by_source.setdefault(edge.source_path, []).append(edge)
+
+    grouped: dict[tuple[str, str, str, str, str, str, str], dict[RevisionSide, dict[str, set[int]]]] = {}
+    evidence_names = ("test_imports", "test_calls", "first_imports", "first_calls", "second_imports", "second_calls")
+    for test_module in graph.modules:
+        if not _is_test_module(test_module.path):
+            continue
+        for test_call in test_module.test_calls:
+            if test_call.is_shadowed:
+                continue
+            for test_import in imports_by_source.get(test_module.path, []):
+                if (_is_test_module(test_import.target_path or "") or
+                    (test_import.source_scope is not None and test_import.source_scope != test_call.scope)):
+                    continue
+                first_module = modules_by_path.get(test_import.target_path or "")
+                if first_module is None:
+                    continue
+                first_symbol = {alias or name: name for name, alias in test_import.imported_names}.get(test_call.called_name)
+                if first_symbol is None or not any(
+                    symbol.kind == "function" and symbol.qualified_name == first_symbol
+                    for symbol in first_module.symbols
+                ):
+                    continue
+                for first_call in first_module.imported_calls:
+                    if first_call.is_shadowed or first_call.scope != first_symbol:
+                        continue
+                    for first_import in imports_by_source.get(first_module.path, []):
+                        if (first_import.target_path is None or first_import.target_path == first_module.path or
+                            (first_import.source_scope is not None and first_import.source_scope != first_call.scope)):
+                            continue
+                        second_module = modules_by_path.get(first_import.target_path)
+                        if second_module is None or _is_test_module(second_module.path):
+                            continue
+                        second_symbol = {alias or name: name for name, alias in first_import.imported_names}.get(first_call.called_name)
+                        if second_symbol is None or not any(
+                            symbol.kind == "function" and symbol.qualified_name == second_symbol
+                            for symbol in second_module.symbols
+                        ):
+                            continue
+                        for second_call in second_module.imported_calls:
+                            if second_call.is_shadowed or second_call.scope != second_symbol:
+                                continue
+                            for second_import in imports_by_source.get(second_module.path, []):
+                                if (second_import.target_path is None or second_import.target_path == second_module.path or
+                                    (second_import.source_scope is not None and second_import.source_scope != second_call.scope)):
+                                    continue
+                                changed_names = changed_by_path.get(second_import.target_path, set())
+                                changed_symbol = {
+                                    alias or name: name for name, alias in second_import.imported_names
+                                    if name in changed_names
+                                }.get(second_call.called_name)
+                                if changed_symbol is None:
+                                    continue
+                                key = (test_module.path, first_module.path, first_symbol,
+                                       second_module.path, second_symbol, second_import.target_path, changed_symbol)
+                                sides = grouped.setdefault(key, {
+                                    "base": {name: set() for name in evidence_names},
+                                    "head": {name: set() for name in evidence_names},
+                                })[side]
+                                sides["test_imports"].add(test_import.source_line)
+                                sides["test_calls"].add(test_call.line)
+                                sides["first_imports"].add(first_import.source_line)
+                                sides["first_calls"].add(first_call.line)
+                                sides["second_imports"].add(second_import.source_line)
+                                sides["second_calls"].add(second_call.line)
+    return grouped
+
+
+def _two_hop_test_call_path_candidates(
+    base: CodeGraph,
+    head: CodeGraph,
+    changed_symbols: tuple[SymbolChange, ...],
+) -> tuple[TwoHopTestCallPathCandidate, ...]:
+    changed_by_path: dict[str, set[str]] = {}
+    for symbol in changed_symbols:
+        if "." not in symbol.qualified_name:
+            changed_by_path.setdefault(symbol.path, set()).add(symbol.qualified_name)
+    grouped = _two_hop_test_call_paths(base, "base", changed_by_path)
+    evidence_names = ("test_imports", "test_calls", "first_imports", "first_calls", "second_imports", "second_calls")
+    for key, sides in _two_hop_test_call_paths(head, "head", changed_by_path).items():
+        target = grouped.setdefault(key, {
+            "base": {name: set() for name in evidence_names},
+            "head": {name: set() for name in evidence_names},
+        })
+        for evidence_type, lines in sides["head"].items():
+            target["head"][evidence_type].update(lines)
+    result = []
+    for key, sides in sorted(grouped.items()):
+        result.append(TwoHopTestCallPathCandidate(
+            test_path=key[0], first_intermediate_module_path=key[1], first_intermediate_symbol=key[2],
+            second_intermediate_module_path=key[3], second_intermediate_symbol=key[4],
+            changed_module_path=key[5], changed_symbol=key[6],
+            base_test_import_lines=tuple(sorted(sides["base"]["test_imports"])),
+            head_test_import_lines=tuple(sorted(sides["head"]["test_imports"])),
+            base_test_call_lines=tuple(sorted(sides["base"]["test_calls"])),
+            head_test_call_lines=tuple(sorted(sides["head"]["test_calls"])),
+            base_first_intermediate_import_lines=tuple(sorted(sides["base"]["first_imports"])),
+            head_first_intermediate_import_lines=tuple(sorted(sides["head"]["first_imports"])),
+            base_first_intermediate_call_lines=tuple(sorted(sides["base"]["first_calls"])),
+            head_first_intermediate_call_lines=tuple(sorted(sides["head"]["first_calls"])),
+            base_second_intermediate_import_lines=tuple(sorted(sides["base"]["second_imports"])),
+            head_second_intermediate_import_lines=tuple(sorted(sides["head"]["second_imports"])),
+            base_second_intermediate_call_lines=tuple(sorted(sides["base"]["second_calls"])),
+            head_second_intermediate_call_lines=tuple(sorted(sides["head"]["second_calls"])),
+        ))
+    return tuple(result)
+
+
 def compare_graphs(base: CodeGraph, head: CodeGraph) -> ChangeImpactReport:
     """Compare two commit graphs and find imports into changed files.
 
@@ -544,6 +688,9 @@ def compare_graphs(base: CodeGraph, head: CodeGraph) -> ChangeImpactReport:
         symbol_test_candidates=_symbol_test_candidates(base, head, symbol_changes),
         test_call_candidates=_test_call_candidates(base, head, symbol_changes),
         test_call_path_candidates=_test_call_path_candidates(
+            base, head, symbol_changes
+        ),
+        test_call_two_hop_candidates=_two_hop_test_call_path_candidates(
             base, head, symbol_changes
         ),
     )

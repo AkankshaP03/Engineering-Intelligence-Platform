@@ -140,6 +140,31 @@ class TestCallPathImpactResponse(BaseModel):
     )
 
 
+class TestCallTwoHopImpactResponse(BaseModel):
+    test_path: str
+    first_intermediate_module_path: str
+    first_intermediate_symbol: str
+    second_intermediate_module_path: str
+    second_intermediate_symbol: str
+    changed_module_path: str
+    changed_symbol: str
+    base_test_import_lines: list[int]
+    head_test_import_lines: list[int]
+    base_test_call_lines: list[int]
+    head_test_call_lines: list[int]
+    base_first_intermediate_import_lines: list[int]
+    head_first_intermediate_import_lines: list[int]
+    base_first_intermediate_call_lines: list[int]
+    head_first_intermediate_call_lines: list[int]
+    base_second_intermediate_import_lines: list[int]
+    head_second_intermediate_import_lines: list[int]
+    base_second_intermediate_call_lines: list[int]
+    head_second_intermediate_call_lines: list[int]
+    evidence_scope: Literal["two_hop_static_test_call_path"] = (
+        "two_hop_static_test_call_path"
+    )
+
+
 class ChangeImpactResponse(BaseModel):
     repository_id: UUID
     base_commit_sha: str
@@ -154,6 +179,7 @@ class ChangeImpactResponse(BaseModel):
     symbol_test_candidate_count: int
     test_call_candidate_count: int
     test_call_path_candidate_count: int
+    test_call_two_hop_candidate_count: int
     changed_modules: list[ModuleChangeResponse]
     changed_symbols: list[SymbolChangeResponse]
     import_impacts: list[ImportImpactResponse]
@@ -161,4 +187,5 @@ class ChangeImpactResponse(BaseModel):
     symbol_test_candidates: list[SymbolTestImpactResponse]
     test_call_candidates: list[TestCallImpactResponse]
     test_call_path_candidates: list[TestCallPathImpactResponse]
+    test_call_two_hop_candidates: list[TestCallTwoHopImpactResponse]
     truncated: bool

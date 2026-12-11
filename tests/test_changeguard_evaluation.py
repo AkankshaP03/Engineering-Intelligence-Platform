@@ -180,11 +180,11 @@ class ChangeGuardEvaluationTests(unittest.TestCase):
         ]
         signal_totals = {
             signal: {"tp": 0, "fp": 0, "fn": 0}
-            for signal in ("module", "symbol", "direct_call", "one_hop", "combined")
+            for signal in ("module", "symbol", "direct_call", "one_hop", "two_hop", "combined")
         }
         stage17_totals = {
             signal: {"tp": 0, "fp": 0, "fn": 0}
-            for signal in signal_totals
+            for signal in ("module", "symbol", "direct_call", "one_hop", "combined")
         }
 
         for fixture in fixtures:
@@ -218,9 +218,12 @@ class ChangeGuardEvaluationTests(unittest.TestCase):
                 "one_hop": {
                     item.test_path for item in report.test_call_path_candidates
                 },
+                "two_hop": {
+                    item.test_path for item in report.test_call_two_hop_candidates
+                },
             }
             candidates["combined"] = (
-                candidates["direct_call"] | candidates["one_hop"]
+                candidates["direct_call"] | candidates["one_hop"] | candidates["two_hop"]
             )
             expected = {
                 signal: set(paths)
@@ -242,6 +245,8 @@ class ChangeGuardEvaluationTests(unittest.TestCase):
                 fixture["expected_candidate_paths"],
             )
             for signal, paths in stage17_paths.items():
+                if signal not in stage17_totals:
+                    continue
                 metrics = evaluate_test_impact(
                     paths,
                     fixture["relevant_test_paths"],
@@ -255,14 +260,16 @@ class ChangeGuardEvaluationTests(unittest.TestCase):
             "symbol": (2, 2, 2),
             "direct_call": (2, 0, 2),
             "one_hop": (1, 0, 3),
-            "combined": (3, 0, 1),
+            "two_hop": (1, 0, 3),
+            "combined": (4, 0, 0),
         }
         expected_metrics = {
             "module": (0.4, 0.5, 4 / 9),
             "symbol": (0.5, 0.5, 0.5),
             "direct_call": (1.0, 0.5, 2 / 3),
             "one_hop": (1.0, 0.25, 0.4),
-            "combined": (1.0, 0.75, 6 / 7),
+            "two_hop": (1.0, 0.25, 0.4),
+            "combined": (1.0, 1.0, 1.0),
         }
         for signal, totals in signal_totals.items():
             with self.subTest(signal=signal):
