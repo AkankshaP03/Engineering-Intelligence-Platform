@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from engineering_intelligence.domain.repositories import Repository, Revision
@@ -157,6 +158,84 @@ class ChangeImpactTests(unittest.TestCase):
             [(item.revision_side, item.importer_path) for item in report.import_impacts],
             [("base", "consumer.py")],
         )
+
+    def test_change_set_covers_non_python_add_remove_modify_and_renames(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._git(root, "init", "--quiet")
+            self._git(root, "config", "user.name", "EIP test")
+            self._git(root, "config", "user.email", "eip-test@example.invalid")
+            base_files = {
+                "app.py": "def run():\n    return 1\n",
+                "same.txt": "unchanged\n",
+                "gone.txt": "removed\n",
+                "old.css": "body { color: red; }\n",
+                "docs/old.md": "move me\n",
+                "duplicate-a.json": "{\"same\": true}\n",
+                "duplicate-b.json": "{\"same\": true}\n",
+            }
+            for path, content in base_files.items():
+                self._write(root, path, content)
+            self._git(root, "add", "--all")
+            self._git(root, "commit", "--quiet", "-m", "base")
+            repository = Repository.create("change-set-fixture")
+            _, base = self._graph(root, repository)
+
+            (root / "gone.txt").unlink()
+            (root / "old.css").write_text(
+                "body { color: blue; }\n", encoding="utf-8"
+            )
+            (root / "docs" / "old.md").rename(root / "docs" / "new.md")
+            (root / "new.txt").write_text("added\n", encoding="utf-8")
+            (root / "duplicate-a.json").unlink()
+            (root / "duplicate-b.json").unlink()
+            (root / "copy-a.json").write_text(
+                "{\"same\": true}\n", encoding="utf-8"
+            )
+            (root / "copy-b.json").write_text(
+                "{\"same\": true}\n", encoding="utf-8"
+            )
+            self._write(root, "app.py", "def run():\n    return 2\n")
+            self._git(root, "add", "--all")
+            self._git(root, "commit", "--quiet", "-m", "change files")
+            _, head = self._graph(root, repository)
+            report = compare_graphs(base, head)
+
+        by_change = {
+            (item.base_path, item.head_path): item for item in report.changed_files
+        }
+        self.assertEqual(by_change[("docs/old.md", "docs/new.md")].change, "renamed")
+        self.assertEqual(by_change[("old.css", "old.css")].change, "modified")
+        self.assertEqual(by_change[("gone.txt", None)].change, "removed")
+        self.assertEqual(by_change[(None, "new.txt")].change, "added")
+        self.assertEqual(by_change[("duplicate-a.json", None)].change, "removed")
+        self.assertEqual(by_change[("duplicate-b.json", None)].change, "removed")
+        self.assertEqual(by_change[(None, "copy-a.json")].change, "added")
+        self.assertEqual(by_change[(None, "copy-b.json")].change, "added")
+        self.assertEqual(by_change[("app.py", "app.py")].change, "modified")
+        self.assertNotIn(("same.txt", "same.txt"), by_change)
+        legacy_base = replace(base, files=(), file_manifest_complete=False)
+        legacy_report = compare_graphs(legacy_base, head)
+        self.assertEqual(
+            [(item.base_path, item.head_path, item.change)
+             for item in legacy_report.changed_files],
+            [("app.py", "app.py", "modified")],
+        )
+        self.assertIsNone(legacy_report.changed_files[0].base_size_bytes)
+
+    def test_unchanged_revision_has_empty_change_set(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._git(root, "init", "--quiet")
+            self._git(root, "config", "user.name", "EIP test")
+            self._git(root, "config", "user.email", "eip-test@example.invalid")
+            self._write(root, "README.md", "same\n")
+            self._git(root, "add", "--all")
+            self._git(root, "commit", "--quiet", "-m", "base")
+            repository = Repository.create("no-change-fixture")
+            _, graph = self._graph(root, repository)
+
+        self.assertEqual(compare_graphs(graph, graph).changed_files, ())
 
     def test_ignores_formatting_only_symbol_change_and_reports_added_removed(self):
         with tempfile.TemporaryDirectory() as directory:

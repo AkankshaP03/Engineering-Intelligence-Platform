@@ -62,6 +62,15 @@ class ImportEdge:
 
 
 @dataclass(frozen=True)
+class FileNode:
+    """Metadata for any allowlisted file included in a revision snapshot."""
+
+    path: str
+    size_bytes: int | None
+    source_sha256: str
+
+
+@dataclass(frozen=True)
 class CodeGraph:
     """A graph whose nodes and edges belong to one repository revision."""
 
@@ -72,6 +81,8 @@ class CodeGraph:
     import_edges: tuple[ImportEdge, ...]
     diagnostics: tuple[ParseDiagnostic, ...]
     documentation_references: tuple[DocumentationReference, ...] = ()
+    file_manifest_complete: bool = False
+    files: tuple[FileNode, ...] = ()
 
 
 def _package_parts(module_name: str, path: str) -> list[str]:
@@ -241,4 +252,9 @@ def build_import_graph(
         import_edges=tuple(edges),
         diagnostics=parsed_snapshot.diagnostics,
         documentation_references=parsed_snapshot.documentation_references,
+        file_manifest_complete=parsed_snapshot.file_manifest_complete,
+        files=tuple(
+            FileNode(item.path, item.size_bytes, item.sha256)
+            for item in parsed_snapshot.files
+        ),
     )

@@ -1,0 +1,79 @@
+{
+  "name": "pr_api_documentation_change_set",
+  "cases": [
+    {
+      "name": "modified_handler_with_qualified_documentation",
+      "base_files": {
+        "api.py": "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/items')\ndef list_items():\n    return 1\n@app.get('/health')\ndef health():\n    return 'ok'\n",
+        "other.py": "def list_items():\n    return 0\n",
+        "docs/api.md": "Use `api.list_items` for the endpoint. The short name `list_items` is ambiguous.\n"
+      },
+      "head_changes": {
+        "api.py": "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/items')\ndef list_items():\n    return 2\n@app.get('/health')\ndef health():\n    return 'ok'\n"
+      },
+      "relevant_api_routes": ["GET /items"],
+      "expected_api_candidates": ["GET /items"],
+      "relevant_documentation_paths": ["docs/api.md"],
+      "expected_documentation_candidates": ["docs/api.md"]
+    },
+    {
+      "name": "added_route_and_new_documentation",
+      "base_files": {
+        "api.py": "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/health')\ndef health():\n    return 'ok'\n"
+      },
+      "head_changes": {
+        "api.py": "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/health')\ndef health():\n    return 'ok'\n@app.post('/search')\ndef search_items():\n    return []\n",
+        "docs/usage.rst": "Search by calling ``search_items``.\n"
+      },
+      "relevant_api_routes": ["POST /search"],
+      "expected_api_candidates": ["POST /search"],
+      "relevant_documentation_paths": ["docs/usage.rst"],
+      "expected_documentation_candidates": ["docs/usage.rst"]
+    },
+    {
+      "name": "removed_route_with_old_documentation_reference",
+      "base_files": {
+        "api.py": "from fastapi import FastAPI\napp = FastAPI()\n@app.delete('/obsolete')\ndef obsolete():\n    return None\n",
+        "docs/api.md": "The `api.obsolete` endpoint is scheduled for removal.\n"
+      },
+      "head_changes": {
+        "api.py": "from fastapi import FastAPI\napp = FastAPI()\n"
+      },
+      "relevant_api_routes": ["DELETE /obsolete"],
+      "expected_api_candidates": ["DELETE /obsolete"],
+      "relevant_documentation_paths": ["docs/api.md"],
+      "expected_documentation_candidates": ["docs/api.md"]
+    },
+    {
+      "name": "dynamic_route_and_plain_prose_are_skipped",
+      "base_files": {
+        "api.py": "from fastapi import FastAPI\napp = FastAPI()\nROUTE = '/items'\n@app.get(ROUTE)\ndef list_items():\n    return 1\n",
+        "docs/api.md": "The list_items endpoint returns data.\n"
+      },
+      "head_changes": {
+        "api.py": "from fastapi import FastAPI\napp = FastAPI()\nROUTE = '/items'\n@app.get(ROUTE)\ndef list_items():\n    return 2\n",
+        "docs/api.md": "The list_items endpoint now returns more data.\n"
+      },
+      "relevant_api_routes": [],
+      "expected_api_candidates": [],
+      "relevant_documentation_paths": [],
+      "expected_documentation_candidates": []
+    },
+    {
+      "name": "unrelated_change_keeps_routes_and_documents_out",
+      "base_files": {
+        "api.py": "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/health')\ndef health():\n    return 'ok'\n",
+        "utility.py": "def calculate():\n    return 1\n",
+        "docs/health.md": "The route is handled by `api.health`.\n"
+      },
+      "head_changes": {
+        "api.py": "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/health')\ndef health():\n    return 'ok'\n",
+        "utility.py": "def calculate():\n    return 2\n"
+      },
+      "relevant_api_routes": [],
+      "expected_api_candidates": [],
+      "relevant_documentation_paths": [],
+      "expected_documentation_candidates": []
+    }
+  ]
+}

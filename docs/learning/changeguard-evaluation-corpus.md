@@ -59,3 +59,11 @@ See `changeguard-two-hop-test-impact.md` for implementation boundaries and the l
 A separate one-case fixture changes the handler for `GET /items`, leaves `GET /health` unchanged, and includes both a qualified `api.list_items` reference and an ambiguous short `list_items` mention. The API and documentation candidate sets each match one labeled item (P/R/F1=1.00/1.00/1.00). This is an end-to-end correctness check with negative controls, not a representative benchmark.
 
 See `changeguard-api-documentation-impact.md` for evidence rules, failure cases, and the learning check.
+
+## Stages 32–33: API and documentation signal fixture
+
+The PR-shaped impact fixture uses five synthetic base/head repository pairs. It covers a modified route, an added route, a removed route, a dynamic route that must be skipped, and an unrelated change. Documentation labels cover qualified references, unique short names, ambiguous names, removed-symbol references, and plain prose. Each case asserts the exact candidate set before contributing to aggregate metrics.
+
+The API-route and documentation-reference signals each measure TP=3, FP=0, FN=0 (P/R/F1=1.00) across these cases. The metric function is generalized to candidate identifiers while the existing test-impact evaluator remains compatible. The perfect aggregate reflects this compact, authored fixture only; independently reviewed repository changes are still needed for accuracy claims.
+
+See `changeguard-pr-change-set.md` for the file manifest and revision-diff evaluation.

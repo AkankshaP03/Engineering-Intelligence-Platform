@@ -69,6 +69,10 @@ class RevisionBoundGraphTests(unittest.TestCase):
         self.assertEqual(parsed.repository_id, repository.id)
         self.assertEqual(parsed.revision_sha, revision.commit_sha)
         self.assertEqual(parsed.snapshot_sha256, snapshot.sha256)
+        self.assertEqual(
+            [(item.path, item.sha256) for item in parsed.files],
+            [(item.path, item.sha256) for item in snapshot.files],
+        )
         self.assertEqual([module.module_name for module in parsed.modules], ["pkg", "pkg.module"])
 
     def test_revision_snapshot_supports_sha256_git_repositories(self):

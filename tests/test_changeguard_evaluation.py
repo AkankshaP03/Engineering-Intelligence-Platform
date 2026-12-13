@@ -9,7 +9,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from engineering_intelligence.domain.repositories import Repository, Revision
-from engineering_intelligence.evaluation import evaluate_test_impact
+from engineering_intelligence.evaluation import (
+    evaluate_candidates,
+    evaluate_test_impact,
+)
 from engineering_intelligence.graph import build_import_graph, compare_graphs
 from engineering_intelligence.graph.imports import CodeGraph
 from engineering_intelligence.ingestion import snapshot_git_revision
@@ -18,6 +21,7 @@ from engineering_intelligence.parsing import parse_snapshot
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "changeguard_test_impact.json"
 API_DOCS_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "changeguard_api_docs.json"
+PR_IMPACTS_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "changeguard_pr_impacts.json"
 CALL_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "changeguard_test_calls.json"
 EDGE_CASE_FIXTURE_PATH = (
     Path(__file__).parent / "fixtures" / "changeguard_test_impact_edge_cases.json"
@@ -138,6 +142,54 @@ class ChangeGuardEvaluationTests(unittest.TestCase):
             (1, 0, 0),
         )
         self.assertEqual((docs_metrics.precision, docs_metrics.recall), (1.0, 1.0))
+
+    def test_multiscenario_pr_fixture_measures_api_and_documentation_signals(self):
+        fixture = json.loads(PR_IMPACTS_FIXTURE_PATH.read_text(encoding="utf-8"))
+        aggregate = {
+            "api": {"candidates": set(), "labels": set()},
+            "documentation": {"candidates": set(), "labels": set()},
+        }
+        for case in fixture["cases"]:
+            with self.subTest(case=case["name"]):
+                report = self._report_for_case(case)
+                api_candidates = {
+                    f"{item.method} {item.route_path}" for item in report.api_candidates
+                }
+                docs_candidates = {
+                    item.documentation_path
+                    for item in report.documentation_candidates
+                }
+                self.assertEqual(api_candidates, set(case["expected_api_candidates"]))
+                self.assertEqual(
+                    docs_candidates, set(case["expected_documentation_candidates"])
+                )
+                for name, candidates, labels in (
+                    ("api", api_candidates, case["relevant_api_routes"]),
+                    (
+                        "documentation",
+                        docs_candidates,
+                        case["relevant_documentation_paths"],
+                    ),
+                ):
+                    aggregate[name]["candidates"].update(
+                        f"{case['name']}::{candidate}" for candidate in candidates
+                    )
+                    aggregate[name]["labels"].update(
+                        f"{case['name']}::{label}" for label in labels
+                    )
+
+        for name, values in aggregate.items():
+            with self.subTest(signal=name):
+                metrics = evaluate_candidates(
+                    values["candidates"], values["labels"]
+                )
+                self.assertEqual(
+                    (metrics.true_positives, metrics.false_positives, metrics.false_negatives),
+                    (3, 0, 0),
+                )
+                self.assertEqual(
+                    (metrics.precision, metrics.recall, metrics.f1), (1.0, 1.0, 1.0)
+                )
 
     def test_test_call_evidence_filters_imports_without_direct_calls(self):
         fixture = json.loads(CALL_FIXTURE_PATH.read_text(encoding="utf-8"))

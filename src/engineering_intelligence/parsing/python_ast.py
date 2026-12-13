@@ -83,6 +83,15 @@ class ParseDiagnostic:
 
 
 @dataclass(frozen=True)
+class ParsedFileRecord:
+    """Path and content identity for an included file; never stores its bytes."""
+
+    path: str
+    size_bytes: int
+    sha256: str
+
+
+@dataclass(frozen=True)
 class ParsedModule:
     """Structural facts extracted from one Python source file."""
 
@@ -108,6 +117,8 @@ class ParsedSnapshot:
     repository_id: UUID | None
     revision_sha: str | None
     documentation_references: tuple[DocumentationReference, ...] = ()
+    file_manifest_complete: bool = False
+    files: tuple[ParsedFileRecord, ...] = ()
 
 
 def _is_test_module(path: str) -> bool:
@@ -436,6 +447,10 @@ def parse_snapshot(snapshot: RepositorySnapshot) -> ParsedSnapshot:
     modules: list[ParsedModule] = []
     diagnostics: list[ParseDiagnostic] = []
     documentation_references: list[DocumentationReference] = []
+    files = tuple(
+        ParsedFileRecord(path=item.path, size_bytes=item.size_bytes, sha256=item.sha256)
+        for item in snapshot.files
+    )
 
     for file in snapshot.files:
         suffix = PurePosixPath(file.path).suffix.lower()
@@ -469,4 +484,6 @@ def parse_snapshot(snapshot: RepositorySnapshot) -> ParsedSnapshot:
                 key=lambda item: (item.path, item.line, item.symbol_name),
             )
         ),
+        file_manifest_complete=True,
+        files=files,
     )

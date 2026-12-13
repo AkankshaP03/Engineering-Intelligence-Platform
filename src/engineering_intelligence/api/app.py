@@ -17,6 +17,7 @@ from engineering_intelligence.api.schemas import (
     ChangeImpactResponse,
     ApiImpactResponse,
     DocumentationImpactResponse,
+    FileChangeResponse,
     GraphAnalysisResponse,
     ImportImpactResponse,
     ModuleChangeResponse,
@@ -415,6 +416,7 @@ def create_app(
             head_commit_sha=report.head_commit_sha,
             base_snapshot_sha256=base_graph.snapshot_sha256,
             head_snapshot_sha256=head_graph.snapshot_sha256,
+            changed_file_count=len(report.changed_files),
             changed_module_count=len(report.changed_modules),
             changed_symbol_count=len(report.changed_symbols),
             import_impact_count=len(report.import_impacts),
@@ -425,6 +427,10 @@ def create_app(
             test_call_two_hop_candidate_count=len(report.test_call_two_hop_candidates),
             api_candidate_count=len(report.api_candidates),
             documentation_candidate_count=len(report.documentation_candidates),
+            changed_files=[
+                FileChangeResponse.model_validate(change, from_attributes=True)
+                for change in report.changed_files[:limit]
+            ],
             changed_modules=[
                 ModuleChangeResponse.model_validate(change, from_attributes=True)
                 for change in report.changed_modules[:limit]
@@ -472,7 +478,8 @@ def create_app(
                 for candidate in report.documentation_candidates[:limit]
             ],
             truncated=(
-                len(report.changed_modules) > limit
+                len(report.changed_files) > limit
+                or len(report.changed_modules) > limit
                 or len(report.changed_symbols) > limit
                 or len(report.import_impacts) > limit
                 or len(report.test_candidates) > limit

@@ -71,6 +71,16 @@ class ModuleChangeResponse(BaseModel):
     head_sha256: str | None
 
 
+class FileChangeResponse(BaseModel):
+    base_path: str | None
+    head_path: str | None
+    change: Literal["added", "removed", "modified", "renamed"]
+    base_sha256: str | None
+    head_sha256: str | None
+    base_size_bytes: int | None
+    head_size_bytes: int | None
+
+
 class SymbolChangeResponse(BaseModel):
     path: str
     module_name: str
@@ -197,6 +207,7 @@ class ChangeImpactResponse(BaseModel):
     base_snapshot_sha256: str
     head_snapshot_sha256: str
     evidence_scope: Literal["static_graph_evidence"] = "static_graph_evidence"
+    changed_file_count: int
     changed_module_count: int
     changed_symbol_count: int
     import_impact_count: int
@@ -207,6 +218,7 @@ class ChangeImpactResponse(BaseModel):
     test_call_two_hop_candidate_count: int
     api_candidate_count: int
     documentation_candidate_count: int
+    changed_files: list[FileChangeResponse]
     changed_modules: list[ModuleChangeResponse]
     changed_symbols: list[SymbolChangeResponse]
     import_impacts: list[ImportImpactResponse]

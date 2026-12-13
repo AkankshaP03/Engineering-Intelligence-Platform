@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from engineering_intelligence.graph.imports import (
     CodeGraph,
+    FileNode,
     ImportEdge,
     ModuleNode,
 )
@@ -92,6 +93,8 @@ def _decode_graph(row: GraphIndexRow) -> CodeGraph:
             DocumentationReference(**reference)
             for reference in payload.get("documentation_references", [])
         ),
+        file_manifest_complete=payload.get("file_manifest_complete", False),
+        files=tuple(FileNode(**item) for item in payload.get("files", [])),
     )
 
 

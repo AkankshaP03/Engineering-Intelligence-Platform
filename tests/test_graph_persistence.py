@@ -10,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 from engineering_intelligence.domain.repositories import Repository, Revision
 from engineering_intelligence.graph.imports import (
     CodeGraph,
+    FileNode,
     ImportEdge,
     ModuleNode,
 )
@@ -92,6 +93,11 @@ class GraphPersistenceTests(unittest.TestCase):
                 ),
             ),
             diagnostics=(),
+            file_manifest_complete=True,
+            files=(
+                FileNode("app.py", 10, "c" * 64),
+                FileNode("docs/guide.md", 20, "d" * 64),
+            ),
         )
 
     def test_graph_round_trips_with_repository_and_revision_provenance(self):
@@ -121,6 +127,8 @@ class GraphPersistenceTests(unittest.TestCase):
             legacy_modules[0].pop("routes", None)
             legacy_data["modules"] = legacy_modules
             legacy_data.pop("documentation_references", None)
+            legacy_data.pop("file_manifest_complete", None)
+            legacy_data.pop("files", None)
             row.graph_data = legacy_data
             session.commit()
             loaded = get_code_graph(
@@ -134,6 +142,7 @@ class GraphPersistenceTests(unittest.TestCase):
         self.assertEqual(loaded.modules[0].imported_calls, ())
         self.assertEqual(loaded.modules[0].routes, ())
         self.assertEqual(loaded.documentation_references, ())
+        self.assertEqual(loaded.files, ())
 
     def test_graph_write_and_read_are_scoped_to_repository_owner(self):
         with self.session_factory() as session:

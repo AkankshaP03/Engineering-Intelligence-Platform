@@ -147,6 +147,11 @@ class ChangeImpactApiTests(unittest.TestCase):
         self.assertEqual(report["base_commit_sha"], base_sha)
         self.assertEqual(report["head_commit_sha"], head_sha)
         self.assertEqual(report["evidence_scope"], "static_graph_evidence")
+        self.assertEqual(report["changed_file_count"], 1)
+        self.assertEqual(report["changed_files"][0]["base_path"], "helpers.py")
+        self.assertEqual(report["changed_files"][0]["head_path"], "helpers.py")
+        self.assertEqual(report["changed_files"][0]["change"], "modified")
+        self.assertGreater(report["changed_files"][0]["base_size_bytes"], 0)
         self.assertEqual(report["changed_module_count"], 1)
         self.assertEqual(report["changed_modules"][0]["path"], "helpers.py")
         self.assertEqual(report["changed_modules"][0]["change"], "modified")
@@ -248,6 +253,7 @@ class ChangeImpactApiTests(unittest.TestCase):
         )
         self.assertEqual(limited.status_code, 200)
         self.assertEqual(len(limited.json()["import_impacts"]), 1)
+        self.assertEqual(len(limited.json()["changed_files"]), 1)
         self.assertEqual(len(limited.json()["api_candidates"]), 1)
         self.assertEqual(len(limited.json()["documentation_candidates"]), 1)
         self.assertTrue(limited.json()["truncated"])
@@ -267,6 +273,39 @@ class ChangeImpactApiTests(unittest.TestCase):
             json={"base_commit_sha": base_sha, "head_commit_sha": head_sha},
         )
         self.assertEqual(unauthorized.status_code, 404)
+
+    def test_change_impact_reports_persisted_documentation_rename_and_added_config(self):
+        repository = self.client.post(
+            "/repositories", json={"name": "changeguard-file-manifest"}
+        ).json()
+        checkout, base_sha = self._create_checkout(repository["id"])
+        self._register_and_index(repository["id"], base_sha)
+
+        (checkout / "docs" / "api.md").rename(checkout / "docs" / "guide.md")
+        (checkout / "settings.yaml").write_text("mode: safe\n", encoding="utf-8")
+        self._git(checkout, "add", "--all")
+        self._git(checkout, "commit", "--quiet", "-m", "move guide and add config")
+        head_sha = self._git(checkout, "rev-parse", "HEAD")
+        self._register_and_index(repository["id"], head_sha)
+
+        response = self.client.post(
+            f"/repositories/{repository['id']}/change-impact",
+            json={"base_commit_sha": base_sha, "head_commit_sha": head_sha},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        report = response.json()
+        self.assertEqual(report["changed_file_count"], 2)
+        self.assertEqual(
+            {
+                (item["base_path"], item["head_path"], item["change"])
+                for item in report["changed_files"]
+            },
+            {
+                ("docs/api.md", "docs/guide.md", "renamed"),
+                (None, "settings.yaml", "added"),
+            },
+        )
 
     def test_change_impact_requires_full_registered_and_indexed_revisions(self):
         repository = self.client.post(

@@ -5,11 +5,12 @@ from pathlib import PurePosixPath
 from typing import Literal
 from uuid import UUID
 
-from engineering_intelligence.graph.imports import CodeGraph, ImportEdge
+from engineering_intelligence.graph.imports import CodeGraph, FileNode, ImportEdge
 from engineering_intelligence.parsing.python_ast import ParsedSymbol
 
 
 ChangeKind = Literal["added", "removed", "modified"]
+FileChangeKind = Literal["added", "removed", "modified", "renamed"]
 RevisionSide = Literal["base", "head"]
 
 
@@ -25,6 +26,19 @@ class ModuleChange:
     change: ChangeKind
     base_sha256: str | None
     head_sha256: str | None
+
+
+@dataclass(frozen=True)
+class FileChange:
+    """A path-level change between two revision file manifests."""
+
+    base_path: str | None
+    head_path: str | None
+    change: FileChangeKind
+    base_sha256: str | None
+    head_sha256: str | None
+    base_size_bytes: int | None
+    head_size_bytes: int | None
 
 
 @dataclass(frozen=True)
@@ -163,6 +177,7 @@ class ChangeImpactReport:
     repository_id: UUID
     base_commit_sha: str
     head_commit_sha: str
+    changed_files: tuple[FileChange, ...]
     changed_modules: tuple[ModuleChange, ...]
     changed_symbols: tuple[SymbolChange, ...]
     import_impacts: tuple[ImportImpact, ...]
@@ -207,6 +222,99 @@ def _module_changes(base: CodeGraph, head: CodeGraph) -> tuple[ModuleChange, ...
             )
         )
     return tuple(changes)
+
+
+def _file_changes(base: CodeGraph, head: CodeGraph) -> tuple[FileChange, ...]:
+    """Compare complete snapshot manifests, pairing only unambiguous exact renames."""
+    if base.file_manifest_complete and head.file_manifest_complete:
+        base_by_path = {item.path: item for item in base.files}
+        head_by_path = {item.path: item for item in head.files}
+    else:
+        # A missing manifest means the historical path set is unknown. Compare
+        # only Python modules stored in both graph artifacts to avoid labeling
+        # every newly visible non-Python path as an addition.
+        base_by_path = {
+            item.path: FileNode(item.path, None, item.source_sha256)
+            for item in base.modules
+        }
+        head_by_path = {
+            item.path: FileNode(item.path, None, item.source_sha256)
+            for item in head.modules
+        }
+
+    changes: list[FileChange] = []
+    removed: list[tuple[str, FileNode]] = []
+    added: list[tuple[str, FileNode]] = []
+    for path in sorted(base_by_path.keys() | head_by_path.keys()):
+        previous = base_by_path.get(path)
+        current = head_by_path.get(path)
+        if previous is None:
+            added.append((path, current))
+        elif current is None:
+            removed.append((path, previous))
+        elif previous.source_sha256 != current.source_sha256:
+            changes.append(
+                FileChange(
+                    base_path=path,
+                    head_path=path,
+                    change="modified",
+                    base_sha256=previous.source_sha256,
+                    head_sha256=current.source_sha256,
+                    base_size_bytes=previous.size_bytes,
+                    head_size_bytes=current.size_bytes,
+                )
+            )
+
+    removed_by_digest: dict[str, list[tuple[str, FileNode]]] = {}
+    added_by_digest: dict[str, list[tuple[str, FileNode]]] = {}
+    for path, item in removed:
+        removed_by_digest.setdefault(item.source_sha256, []).append((path, item))
+    for path, item in added:
+        added_by_digest.setdefault(item.source_sha256, []).append((path, item))
+    paired_removed: set[str] = set()
+    paired_added: set[str] = set()
+    for digest in sorted(removed_by_digest.keys() & added_by_digest.keys()):
+        old_items = removed_by_digest[digest]
+        new_items = added_by_digest[digest]
+        if len(old_items) != 1 or len(new_items) != 1:
+            continue
+        old_path, old = old_items[0]
+        new_path, new = new_items[0]
+        changes.append(
+            FileChange(
+                base_path=old_path,
+                head_path=new_path,
+                change="renamed",
+                base_sha256=digest,
+                head_sha256=digest,
+                base_size_bytes=old.size_bytes,
+                head_size_bytes=new.size_bytes,
+            )
+        )
+        paired_removed.add(old_path)
+        paired_added.add(new_path)
+    for path, item in removed:
+        if path not in paired_removed:
+            changes.append(
+                FileChange(
+                    path, None, "removed", item.source_sha256, None,
+                    item.size_bytes, None,
+                )
+            )
+    for path, item in added:
+        if path not in paired_added:
+            changes.append(
+                FileChange(
+                    None, path, "added", None, item.source_sha256,
+                    None, item.size_bytes,
+                )
+            )
+    return tuple(
+        sorted(
+            changes,
+            key=lambda item: (item.head_path or item.base_path or "", item.change),
+        )
+    )
 
 
 def _symbol_changes(base: CodeGraph, head: CodeGraph) -> tuple[SymbolChange, ...]:
@@ -803,6 +911,7 @@ def compare_graphs(base: CodeGraph, head: CodeGraph) -> ChangeImpactReport:
         repository_id=base.repository_id,
         base_commit_sha=base.commit_sha,
         head_commit_sha=head.commit_sha,
+        changed_files=_file_changes(base, head),
         changed_modules=modules,
         changed_symbols=symbol_changes,
         import_impacts=tuple(impacts),
