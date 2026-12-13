@@ -118,7 +118,9 @@ class GraphPersistenceTests(unittest.TestCase):
             legacy_modules = [dict(module) for module in legacy_data["modules"]]
             legacy_modules[0].pop("test_calls", None)
             legacy_modules[0].pop("imported_calls", None)
+            legacy_modules[0].pop("routes", None)
             legacy_data["modules"] = legacy_modules
+            legacy_data.pop("documentation_references", None)
             row.graph_data = legacy_data
             session.commit()
             loaded = get_code_graph(
@@ -130,6 +132,8 @@ class GraphPersistenceTests(unittest.TestCase):
 
         self.assertEqual(loaded.modules[0].test_calls, ())
         self.assertEqual(loaded.modules[0].imported_calls, ())
+        self.assertEqual(loaded.modules[0].routes, ())
+        self.assertEqual(loaded.documentation_references, ())
 
     def test_graph_write_and_read_are_scoped_to_repository_owner(self):
         with self.session_factory() as session:

@@ -65,3 +65,10 @@ Two API integration tests cover a complete base/head workflow, changed modules/s
 ## Stage 19 response field
 
 The report now includes `test_call_two_hop_candidates` and `test_call_two_hop_candidate_count`. Each candidate identifies both intermediate modules and symbols, the changed module and symbol, and base/head import and call line numbers for the test and each intermediate. Its evidence scope is `two_hop_static_test_call_path`. The list uses the endpoint's existing response limit and contributes to the `truncated` flag. This is static evidence, not test execution or coverage.
+
+
+## Stages 20–27: API and documentation evidence
+
+The response now also contains `api_candidates` and `documentation_candidates`, each with a total count, evidence label, and the endpoint's existing result limit. API candidates link a changed handler to recognized literal route decorators, with method/path and base/head route and handler lines. Documentation candidates link a changed symbol to qualified or globally unique names in Markdown/RST inline code spans, with base/head reference lines. Both fields are loaded through owner-scoped persisted graph artifacts. The added route and documentation graph facts are optional when decoding older JSON rows.
+
+The scope is syntactic. It does not verify that a decorator belongs to FastAPI/Starlette or that a route registers at runtime; it skips dynamic path/method expressions and does not resolve `include_router` prefixes. Documentation prose, docstrings, generated OpenAPI pages, and ambiguous short names are not matched. Response list limits do not cap graph deserialization or comparison work.

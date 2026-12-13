@@ -77,9 +77,16 @@ class ChangeImpactApiTests(unittest.TestCase):
         )
         helpers = checkout / "helpers.py"
         helpers.write_text(
+            "from fastapi import FastAPI\n"
+            "app = FastAPI()\n"
+            "@app.post('/normalize')\n"
+            "@app.put('/normalize')\n"
             "def normalize(value):\n    return value.strip()\n",
             encoding="utf-8",
         )
+        docs = checkout / "docs" / "api.md"
+        docs.parent.mkdir(parents=True)
+        docs.write_text("Use `helpers.normalize` for input cleanup.\n", encoding="utf-8")
         test_file = checkout / "tests" / "test_helpers.py"
         test_file.parent.mkdir(parents=True)
         test_file.write_text(
@@ -94,7 +101,7 @@ class ChangeImpactApiTests(unittest.TestCase):
         self._git(checkout, "init", "--quiet")
         self._git(checkout, "config", "user.name", "EIP ChangeGuard test")
         self._git(checkout, "config", "user.email", "eip-changeguard@example.invalid")
-        self._git(checkout, "add", "app.py", "helpers.py", "billing.py", "orders.py", "tests/test_helpers.py")
+        self._git(checkout, "add", "app.py", "helpers.py", "billing.py", "orders.py", "docs/api.md", "tests/test_helpers.py")
         self._git(checkout, "commit", "--quiet", "-m", "base fixture")
         return checkout, self._git(checkout, "rev-parse", "HEAD")
 
@@ -117,6 +124,10 @@ class ChangeImpactApiTests(unittest.TestCase):
         self._register_and_index(repository["id"], base_sha)
 
         (checkout / "helpers.py").write_text(
+            "from fastapi import FastAPI\n"
+            "app = FastAPI()\n"
+            "@app.post('/normalize')\n"
+            "@app.put('/normalize')\n"
             "def normalize(value):\n    return value.strip().lower()\n",
             encoding="utf-8",
         )
@@ -209,12 +220,36 @@ class ChangeImpactApiTests(unittest.TestCase):
         self.assertEqual(two_hop["base_second_intermediate_call_lines"], [4])
         self.assertEqual(two_hop["head_second_intermediate_call_lines"], [4])
         self.assertEqual(two_hop["evidence_scope"], "two_hop_static_test_call_path")
+        self.assertEqual(report["api_candidate_count"], 2)
+        api_candidates = report["api_candidates"]
+        self.assertEqual(
+            {(item["method"], item["route_path"]) for item in api_candidates},
+            {("POST", "/normalize"), ("PUT", "/normalize")},
+        )
+        self.assertTrue(all(item["handler_symbol"] == "normalize" for item in api_candidates))
+        api_by_method = {item["method"]: item for item in api_candidates}
+        self.assertEqual(api_by_method["POST"]["base_route_lines"], [3])
+        self.assertEqual(api_by_method["POST"]["head_route_lines"], [3])
+        self.assertEqual(api_by_method["PUT"]["base_route_lines"], [4])
+        self.assertEqual(api_by_method["PUT"]["head_route_lines"], [4])
+        self.assertTrue(all(item["evidence_scope"] == "static_route_decorator_handler" for item in api_candidates))
+        self.assertEqual(report["documentation_candidate_count"], 1)
+        doc_candidate = report["documentation_candidates"][0]
+        self.assertEqual(doc_candidate["documentation_path"], "docs/api.md")
+        self.assertEqual(doc_candidate["changed_symbol"], "normalize")
+        self.assertEqual(doc_candidate["base_reference_lines"], [1])
+        self.assertEqual(doc_candidate["head_reference_lines"], [1])
+        self.assertEqual(
+            doc_candidate["evidence_scope"], "explicit_doc_code_span_reference"
+        )
         limited = self.client.post(
             f"/repositories/{repository['id']}/change-impact?limit=1",
             json={"base_commit_sha": base_sha, "head_commit_sha": head_sha},
         )
         self.assertEqual(limited.status_code, 200)
         self.assertEqual(len(limited.json()["import_impacts"]), 1)
+        self.assertEqual(len(limited.json()["api_candidates"]), 1)
+        self.assertEqual(len(limited.json()["documentation_candidates"]), 1)
         self.assertTrue(limited.json()["truncated"])
 
         other_token = secrets.token_urlsafe(48)

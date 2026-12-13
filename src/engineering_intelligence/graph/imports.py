@@ -8,10 +8,12 @@ from uuid import UUID
 from engineering_intelligence.domain.repositories import Repository, Revision
 from engineering_intelligence.parsing.python_ast import (
     CallReference,
+    DocumentationReference,
     ImportReference,
     ParseDiagnostic,
     ParsedSnapshot,
     ParsedSymbol,
+    RouteReference,
 )
 
 
@@ -39,6 +41,7 @@ class ModuleNode:
     source_sha256: str
     test_calls: tuple[CallReference, ...] = ()
     imported_calls: tuple[CallReference, ...] = ()
+    routes: tuple[RouteReference, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,7 @@ class CodeGraph:
     modules: tuple[ModuleNode, ...]
     import_edges: tuple[ImportEdge, ...]
     diagnostics: tuple[ParseDiagnostic, ...]
+    documentation_references: tuple[DocumentationReference, ...] = ()
 
 
 def _package_parts(module_name: str, path: str) -> list[str]:
@@ -195,6 +199,7 @@ def build_import_graph(
             source_sha256=module.source_sha256,
             test_calls=module.test_calls,
             imported_calls=module.imported_calls,
+            routes=module.routes,
         )
         for module in parsed_snapshot.modules
     )
@@ -235,4 +240,5 @@ def build_import_graph(
         modules=modules,
         import_edges=tuple(edges),
         diagnostics=parsed_snapshot.diagnostics,
+        documentation_references=parsed_snapshot.documentation_references,
     )

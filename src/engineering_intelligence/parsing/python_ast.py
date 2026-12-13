@@ -2,6 +2,7 @@
 
 import ast
 import hashlib
+import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Literal
@@ -53,6 +54,25 @@ class CallReference:
 
 
 @dataclass(frozen=True)
+class RouteReference:
+    """A literal FastAPI/Starlette route decorator tied to its handler."""
+
+    method: str
+    path: str
+    handler: str
+    line: int
+
+
+@dataclass(frozen=True)
+class DocumentationReference:
+    """A qualified code identifier explicitly mentioned in Markdown/RST."""
+
+    path: str
+    symbol_name: str
+    line: int
+
+
+@dataclass(frozen=True)
 class ParseDiagnostic:
     """A syntax/encoding failure for one file; no source text is retained."""
 
@@ -75,6 +95,7 @@ class ParsedModule:
     source_sha256: str
     test_calls: tuple[CallReference, ...] = ()
     imported_calls: tuple[CallReference, ...] = ()
+    routes: tuple[RouteReference, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -86,6 +107,7 @@ class ParsedSnapshot:
     snapshot_sha256: str
     repository_id: UUID | None
     revision_sha: str | None
+    documentation_references: tuple[DocumentationReference, ...] = ()
 
 
 def _is_test_module(path: str) -> bool:
@@ -122,6 +144,7 @@ class _PythonFactsVisitor(ast.NodeVisitor):
     def __init__(self, *, collect_test_calls: bool) -> None:
         self.symbols: list[ParsedSymbol] = []
         self.imports: list[ImportReference] = []
+        self.routes: list[RouteReference] = []
         self.test_calls: list[CallReference] = []
         self.name_calls: list[CallReference] = []
         self.collect_test_calls = collect_test_calls
@@ -130,6 +153,45 @@ class _PythonFactsVisitor(ast.NodeVisitor):
     def _qualified_name(self, name: str) -> str:
         return ".".join((*self.scope, name))
 
+    @staticmethod
+    def _literal_route(decorator: ast.expr, handler: str) -> list[RouteReference]:
+        if not isinstance(decorator, ast.Call) or not isinstance(decorator.func, ast.Attribute):
+            return []
+        route_kind = decorator.func.attr.lower()
+        methods_by_kind = {
+            "get": ("GET",),
+            "post": ("POST",),
+            "put": ("PUT",),
+            "patch": ("PATCH",),
+            "delete": ("DELETE",),
+            "options": ("OPTIONS",),
+            "head": ("HEAD",),
+            "api_route": ("GET",),
+            "route": ("GET",),
+        }
+        if route_kind not in methods_by_kind:
+            return []
+        path_node = decorator.args[0] if decorator.args else next(
+            (item.value for item in decorator.keywords if item.arg == "path"), None
+        )
+        if not isinstance(path_node, ast.Constant) or not isinstance(path_node.value, str):
+            return []
+        methods_node = next(
+            (item.value for item in decorator.keywords if item.arg == "methods"), None
+        )
+        methods = methods_by_kind[route_kind]
+        if methods_node is not None:
+            if not isinstance(methods_node, (ast.List, ast.Tuple)) or not all(
+                isinstance(item, ast.Constant) and isinstance(item.value, str)
+                for item in methods_node.elts
+            ):
+                return []
+            methods = tuple(sorted({item.value.upper() for item in methods_node.elts}))
+        return [
+            RouteReference(method, path_node.value, handler, decorator.lineno)
+            for method in methods
+        ]
+
     def _add_symbol(
         self,
         node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef,
@@ -137,11 +199,14 @@ class _PythonFactsVisitor(ast.NodeVisitor):
         kind: Literal["class", "function"],
         is_async: bool = False,
     ) -> None:
+        qualified_name = self._qualified_name(node.name)
+        for decorator in node.decorator_list:
+            self.routes.extend(self._literal_route(decorator, qualified_name))
         self.symbols.append(
             ParsedSymbol(
                 kind=kind,
                 name=node.name,
-                qualified_name=self._qualified_name(node.name),
+                qualified_name=qualified_name,
                 start_line=_start_line(node),
                 end_line=_end_line(node),
                 is_async=is_async,
@@ -333,18 +398,56 @@ def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, Parse
             source_sha256=hashlib.sha256(content).hexdigest(),
             test_calls=test_calls,
             imported_calls=imported_calls,
+            routes=tuple(sorted(visitor.routes, key=lambda item: (item.line, item.method, item.path))),
         ),
         None,
     )
+
+
+_DOC_INLINE_CODE = re.compile(r"`([^`\n]+)`")
+_DOC_QUALIFIED_NAME = re.compile(r"(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*\Z")
+
+
+def _parse_documentation_references(
+    path: str, content: bytes
+) -> tuple[tuple[DocumentationReference, ...], ParseDiagnostic | None]:
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        return (), ParseDiagnostic(
+            path=path,
+            line=None,
+            column=None,
+            message="documentation encoding could not be decoded as UTF-8",
+        )
+    references: list[DocumentationReference] = []
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        for match in _DOC_INLINE_CODE.finditer(line):
+            symbol_name = match.group(1).strip()
+            if _DOC_QUALIFIED_NAME.fullmatch(symbol_name):
+                references.append(
+                    DocumentationReference(path, symbol_name, line_number)
+                )
+    return tuple(references), None
 
 
 def parse_snapshot(snapshot: RepositorySnapshot) -> ParsedSnapshot:
     """Parse Python files in ``snapshot`` while isolating per-file failures."""
     modules: list[ParsedModule] = []
     diagnostics: list[ParseDiagnostic] = []
+    documentation_references: list[DocumentationReference] = []
 
     for file in snapshot.files:
-        if PurePosixPath(file.path).suffix.lower() not in {".py", ".pyi"}:
+        suffix = PurePosixPath(file.path).suffix.lower()
+        if suffix in {".md", ".rst"}:
+            references, diagnostic = _parse_documentation_references(
+                file.path, file.content
+            )
+            documentation_references.extend(references)
+            if diagnostic is not None:
+                diagnostics.append(diagnostic)
+            continue
+        if suffix not in {".py", ".pyi"}:
             continue
         module, diagnostic = _parse_module(file.path, file.content)
         if diagnostic is not None:
@@ -360,4 +463,10 @@ def parse_snapshot(snapshot: RepositorySnapshot) -> ParsedSnapshot:
         snapshot_sha256=snapshot.sha256,
         repository_id=snapshot.repository_id,
         revision_sha=snapshot.revision_sha,
+        documentation_references=tuple(
+            sorted(
+                documentation_references,
+                key=lambda item: (item.path, item.line, item.symbol_name),
+            )
+        ),
     )

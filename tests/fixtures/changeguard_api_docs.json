@@ -1,0 +1,24 @@
+{
+  "name": "api_documentation_impact",
+  "base_files": {
+    "api.py": "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/items')\ndef list_items():\n    return 1\n@app.get('/health')\ndef health():\n    return 'ok'\n",
+    "other.py": "def list_items():\n    return 0\n",
+    "docs/api.md": "Use `api.list_items` for this route.\nAn unqualified `list_items` mention is ambiguous.\nThe unchanged route is `api.health`.\n"
+  },
+  "head_changes": {
+    "api.py": "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/items')\ndef list_items():\n    return 2\n@app.get('/health')\ndef health():\n    return 'ok'\n"
+  },
+  "relevant_api_routes": [
+    "GET /items"
+  ],
+  "expected_api_candidates": [
+    "GET /items"
+  ],
+  "relevant_documentation_paths": [
+    "docs/api.md"
+  ],
+  "expected_documentation_candidates": [
+    "docs/api.md"
+  ],
+  "notes": "Only a qualified code-span mention links the changed symbol. The unqualified name is ambiguous because another module defines it."
+}

@@ -106,6 +106,52 @@ class PythonParserTests(unittest.TestCase):
             self.assertEqual(module.imports[1].relative_level, 2)
             self.assertEqual(module.imports[1].names[0].alias, "API")
 
+    def test_extracts_literal_http_routes_and_explicit_documentation_symbols(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pkg").mkdir()
+            (root / "pkg" / "api.py").write_text(
+                "from fastapi import FastAPI\n"
+                "app = FastAPI()\n"
+                "@app.get('/items')\n"
+                "def list_items():\n    return []\n"
+                "@app.api_route('/multi', methods=['POST', 'GET'])\n"
+                "async def update_item():\n    return None\n"
+                "@app.get(prefix + '/dynamic')\n"
+                "def dynamic_route():\n    return None\n",
+                encoding="utf-8",
+            )
+            (root / "docs").mkdir()
+            (root / "docs" / "api.md").write_text(
+                "Call `pkg.api.list_items` for the item list.\n"
+                "The token `not-a-symbol` is not an identifier.\n",
+                encoding="utf-8",
+            )
+            (root / "docs" / "invalid.md").write_bytes(b"\xff")
+
+            parsed = parse_snapshot(snapshot_repository(root))
+            module = next(item for item in parsed.modules if item.path == "pkg/api.py")
+
+        self.assertEqual(
+            [(route.method, route.path, route.handler, route.line) for route in module.routes],
+            [
+                ("GET", "/items", "list_items", 3),
+                ("GET", "/multi", "update_item", 6),
+                ("POST", "/multi", "update_item", 6),
+            ],
+        )
+        self.assertEqual(
+            [
+                (item.path, item.symbol_name, item.line)
+                for item in parsed.documentation_references
+            ],
+            [("docs/api.md", "pkg.api.list_items", 1)],
+        )
+        self.assertEqual(
+            [(item.path, item.message) for item in parsed.diagnostics],
+            [("docs/invalid.md", "documentation encoding could not be decoded as UTF-8")],
+        )
+
     def test_imports_inside_functions_keep_their_scope(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

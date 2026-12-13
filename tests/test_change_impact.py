@@ -74,6 +74,64 @@ class ChangeImpactTests(unittest.TestCase):
             ],
         )
 
+    def test_reports_api_and_explicit_documentation_impact(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._git(root, "init", "--quiet")
+            self._git(root, "config", "user.name", "EIP test")
+            self._git(root, "config", "user.email", "eip-test@example.invalid")
+            self._write(
+                root,
+                "api.py",
+                "from fastapi import FastAPI\n"
+                "app = FastAPI()\n"
+                "@app.get('/items')\n"
+                "def list_items():\n    return 1\n",
+            )
+            self._write(root, "other.py", "def list_items():\n    return 0\n")
+            self._write(
+                root,
+                "docs/api.md",
+                "Use `api.list_items` for this route.\n"
+                "An unqualified `list_items` mention is ambiguous.\n",
+            )
+            self._git(root, "add", "--all")
+            self._git(root, "commit", "--quiet", "-m", "base")
+            repository = Repository.create("fixture")
+            _, base = self._graph(root, repository)
+
+            self._write(
+                root,
+                "api.py",
+                "from fastapi import FastAPI\n"
+                "app = FastAPI()\n"
+                "@app.get('/items')\n"
+                "def list_items():\n    return 2\n",
+            )
+            self._git(root, "add", "--all")
+            self._git(root, "commit", "--quiet", "-m", "change endpoint")
+            _, head = self._graph(root, repository)
+            report = compare_graphs(base, head)
+
+        self.assertEqual(len(report.api_candidates), 1)
+        api_candidate = report.api_candidates[0]
+        self.assertEqual(
+            (api_candidate.method, api_candidate.route_path), ("GET", "/items")
+        )
+        self.assertEqual(api_candidate.handler_path, "api.py")
+        self.assertEqual(api_candidate.handler_symbol, "list_items")
+        self.assertEqual(api_candidate.base_route_lines, (3,))
+        self.assertEqual(api_candidate.head_route_lines, (3,))
+        self.assertEqual(api_candidate.base_handler_lines, (3,))
+        self.assertEqual(api_candidate.head_handler_lines, (3,))
+        self.assertEqual(len(report.documentation_candidates), 1)
+        doc_candidate = report.documentation_candidates[0]
+        self.assertEqual(doc_candidate.documentation_path, "docs/api.md")
+        self.assertEqual(doc_candidate.changed_module_path, "api.py")
+        self.assertEqual(doc_candidate.changed_symbol, "list_items")
+        self.assertEqual(doc_candidate.base_reference_lines, (1,))
+        self.assertEqual(doc_candidate.head_reference_lines, (1,))
+
     def test_reports_removed_importer_as_base_revision_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

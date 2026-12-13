@@ -15,6 +15,8 @@ from engineering_intelligence.api.security import (
 from engineering_intelligence.api.schemas import (
     ChangeImpactRequest,
     ChangeImpactResponse,
+    ApiImpactResponse,
+    DocumentationImpactResponse,
     GraphAnalysisResponse,
     ImportImpactResponse,
     ModuleChangeResponse,
@@ -421,6 +423,8 @@ def create_app(
             test_call_candidate_count=len(report.test_call_candidates),
             test_call_path_candidate_count=len(report.test_call_path_candidates),
             test_call_two_hop_candidate_count=len(report.test_call_two_hop_candidates),
+            api_candidate_count=len(report.api_candidates),
+            documentation_candidate_count=len(report.documentation_candidates),
             changed_modules=[
                 ModuleChangeResponse.model_validate(change, from_attributes=True)
                 for change in report.changed_modules[:limit]
@@ -457,6 +461,16 @@ def create_app(
                 )
                 for candidate in report.test_call_two_hop_candidates[:limit]
             ],
+            api_candidates=[
+                ApiImpactResponse.model_validate(candidate, from_attributes=True)
+                for candidate in report.api_candidates[:limit]
+            ],
+            documentation_candidates=[
+                DocumentationImpactResponse.model_validate(
+                    candidate, from_attributes=True
+                )
+                for candidate in report.documentation_candidates[:limit]
+            ],
             truncated=(
                 len(report.changed_modules) > limit
                 or len(report.changed_symbols) > limit
@@ -466,6 +480,8 @@ def create_app(
                 or len(report.test_call_candidates) > limit
                 or len(report.test_call_path_candidates) > limit
                 or len(report.test_call_two_hop_candidates) > limit
+                or len(report.api_candidates) > limit
+                or len(report.documentation_candidates) > limit
             ),
         )
 

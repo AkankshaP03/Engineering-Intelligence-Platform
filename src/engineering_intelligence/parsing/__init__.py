@@ -2,22 +2,26 @@
 
 from engineering_intelligence.parsing.python_ast import (
     CallReference,
+    DocumentationReference,
     ImportReference,
     ImportedName,
     ParseDiagnostic,
     ParsedModule,
     ParsedSnapshot,
     ParsedSymbol,
+    RouteReference,
     parse_snapshot,
 )
 
 __all__ = [
     "CallReference",
+    "DocumentationReference",
     "ImportReference",
     "ImportedName",
     "ParseDiagnostic",
     "ParsedModule",
     "ParsedSnapshot",
     "ParsedSymbol",
+    "RouteReference",
     "parse_snapshot",
 ]

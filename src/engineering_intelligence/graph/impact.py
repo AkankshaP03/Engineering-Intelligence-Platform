@@ -132,6 +132,31 @@ class TwoHopTestCallPathCandidate:
 
 
 @dataclass(frozen=True)
+class ApiImpactCandidate:
+    """A changed function mapped to a literal HTTP route decorator."""
+
+    method: str
+    route_path: str
+    handler_path: str
+    handler_symbol: str
+    base_route_lines: tuple[int, ...]
+    head_route_lines: tuple[int, ...]
+    base_handler_lines: tuple[int, ...]
+    head_handler_lines: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class DocumentationImpactCandidate:
+    """A documentation code-span reference to a changed symbol."""
+
+    documentation_path: str
+    changed_module_path: str
+    changed_symbol: str
+    base_reference_lines: tuple[int, ...]
+    head_reference_lines: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class ChangeImpactReport:
     """Deterministic, static impact evidence between two repository revisions."""
 
@@ -146,6 +171,8 @@ class ChangeImpactReport:
     test_call_candidates: tuple[TestCallImpactCandidate, ...]
     test_call_path_candidates: tuple[OneHopTestCallPathCandidate, ...]
     test_call_two_hop_candidates: tuple[TwoHopTestCallPathCandidate, ...]
+    api_candidates: tuple[ApiImpactCandidate, ...]
+    documentation_candidates: tuple[DocumentationImpactCandidate, ...]
 
 
 def _symbol_map(graph: CodeGraph) -> dict[tuple[str, str, str], tuple[str, ParsedSymbol]]:
@@ -650,6 +677,101 @@ def _two_hop_test_call_path_candidates(
     return tuple(result)
 
 
+def _api_impact_candidates(
+    base: CodeGraph,
+    head: CodeGraph,
+    changed_symbols: tuple[SymbolChange, ...],
+) -> tuple[ApiImpactCandidate, ...]:
+    changed = {
+        (symbol.path, symbol.qualified_name): symbol
+        for symbol in changed_symbols
+        if symbol.kind == "function"
+    }
+    grouped: dict[tuple[str, str, str, str], dict[RevisionSide, dict[str, set[int]]]] = {}
+    for side, graph in (("base", base), ("head", head)):
+        symbols_by_path = {
+            module.path: {symbol.qualified_name: symbol for symbol in module.symbols}
+            for module in graph.modules
+        }
+        for module in graph.modules:
+            for route in module.routes:
+                identity = (module.path, route.handler)
+                if identity not in changed:
+                    continue
+                key = (route.method, route.path, module.path, route.handler)
+                evidence = grouped.setdefault(
+                    key,
+                    {
+                        "base": {"routes": set(), "handlers": set()},
+                        "head": {"routes": set(), "handlers": set()},
+                    },
+                )[side]
+                evidence["routes"].add(route.line)
+                symbol = symbols_by_path.get(module.path, {}).get(route.handler)
+                if symbol is not None:
+                    evidence["handlers"].add(symbol.start_line)
+    return tuple(
+        ApiImpactCandidate(
+            method=method,
+            route_path=route_path,
+            handler_path=handler_path,
+            handler_symbol=handler_symbol,
+            base_route_lines=tuple(sorted(sides["base"]["routes"])),
+            head_route_lines=tuple(sorted(sides["head"]["routes"])),
+            base_handler_lines=tuple(sorted(sides["base"]["handlers"])),
+            head_handler_lines=tuple(sorted(sides["head"]["handlers"])),
+        )
+        for (method, route_path, handler_path, handler_symbol), sides
+        in sorted(grouped.items())
+    )
+
+
+def _documentation_impact_candidates(
+    base: CodeGraph,
+    head: CodeGraph,
+    changed_symbols: tuple[SymbolChange, ...],
+) -> tuple[DocumentationImpactCandidate, ...]:
+    all_symbol_paths: dict[str, set[tuple[str, str]]] = {}
+    for graph in (base, head):
+        for module in graph.modules:
+            for symbol in module.symbols:
+                all_symbol_paths.setdefault(symbol.name, set()).add(
+                    (module.path, symbol.qualified_name)
+                )
+    changed = {
+        (symbol.path, symbol.qualified_name): symbol
+        for symbol in changed_symbols
+    }
+    grouped: dict[tuple[str, str, str], dict[RevisionSide, set[int]]] = {}
+    for side, graph in (("base", base), ("head", head)):
+        module_names = {module.path: module.module_name for module in graph.modules}
+        for reference in graph.documentation_references:
+            for (path, qualified_name) in changed:
+                fully_qualified_name = f"{module_names.get(path, '')}.{qualified_name}"
+                short_name = qualified_name.rsplit(".", maxsplit=1)[-1]
+                exact = reference.symbol_name == fully_qualified_name
+                unambiguous_short_name = (
+                    reference.symbol_name == short_name
+                    and len(all_symbol_paths.get(short_name, ())) == 1
+                )
+                if not exact and not unambiguous_short_name:
+                    continue
+                key = (reference.path, path, qualified_name)
+                grouped.setdefault(key, {"base": set(), "head": set()})[side].add(
+                    reference.line
+                )
+    return tuple(
+        DocumentationImpactCandidate(
+            documentation_path=documentation_path,
+            changed_module_path=changed_path,
+            changed_symbol=symbol,
+            base_reference_lines=tuple(sorted(sides["base"])),
+            head_reference_lines=tuple(sorted(sides["head"])),
+        )
+        for (documentation_path, changed_path, symbol), sides in sorted(grouped.items())
+    )
+
+
 def compare_graphs(base: CodeGraph, head: CodeGraph) -> ChangeImpactReport:
     """Compare two commit graphs and find imports into changed files.
 
@@ -691,6 +813,10 @@ def compare_graphs(base: CodeGraph, head: CodeGraph) -> ChangeImpactReport:
             base, head, symbol_changes
         ),
         test_call_two_hop_candidates=_two_hop_test_call_path_candidates(
+            base, head, symbol_changes
+        ),
+        api_candidates=_api_impact_candidates(base, head, symbol_changes),
+        documentation_candidates=_documentation_impact_candidates(
             base, head, symbol_changes
         ),
     )

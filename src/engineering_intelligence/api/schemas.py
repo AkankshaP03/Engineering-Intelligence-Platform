@@ -165,6 +165,31 @@ class TestCallTwoHopImpactResponse(BaseModel):
     )
 
 
+class ApiImpactResponse(BaseModel):
+    method: str
+    route_path: str
+    handler_path: str
+    handler_symbol: str
+    base_route_lines: list[int]
+    head_route_lines: list[int]
+    base_handler_lines: list[int]
+    head_handler_lines: list[int]
+    evidence_scope: Literal["static_route_decorator_handler"] = (
+        "static_route_decorator_handler"
+    )
+
+
+class DocumentationImpactResponse(BaseModel):
+    documentation_path: str
+    changed_module_path: str
+    changed_symbol: str
+    base_reference_lines: list[int]
+    head_reference_lines: list[int]
+    evidence_scope: Literal["explicit_doc_code_span_reference"] = (
+        "explicit_doc_code_span_reference"
+    )
+
+
 class ChangeImpactResponse(BaseModel):
     repository_id: UUID
     base_commit_sha: str
@@ -180,6 +205,8 @@ class ChangeImpactResponse(BaseModel):
     test_call_candidate_count: int
     test_call_path_candidate_count: int
     test_call_two_hop_candidate_count: int
+    api_candidate_count: int
+    documentation_candidate_count: int
     changed_modules: list[ModuleChangeResponse]
     changed_symbols: list[SymbolChangeResponse]
     import_impacts: list[ImportImpactResponse]
@@ -188,4 +215,6 @@ class ChangeImpactResponse(BaseModel):
     test_call_candidates: list[TestCallImpactResponse]
     test_call_path_candidates: list[TestCallPathImpactResponse]
     test_call_two_hop_candidates: list[TestCallTwoHopImpactResponse]
+    api_candidates: list[ApiImpactResponse]
+    documentation_candidates: list[DocumentationImpactResponse]
     truncated: bool

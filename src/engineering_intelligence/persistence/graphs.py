@@ -17,8 +17,10 @@ from engineering_intelligence.graph.imports import (
 )
 from engineering_intelligence.parsing.python_ast import (
     CallReference,
+    DocumentationReference,
     ParseDiagnostic,
     ParsedSymbol,
+    RouteReference,
 )
 from engineering_intelligence.persistence.models import (
     GraphIndexRow,
@@ -60,6 +62,9 @@ def _decode_graph(row: GraphIndexRow) -> CodeGraph:
                 "imported_calls": tuple(
                     CallReference(**call) for call in module.get("imported_calls", [])
                 ),
+                "routes": tuple(
+                    RouteReference(**route) for route in module.get("routes", [])
+                ),
             }
         )
         for module in payload["modules"]
@@ -83,6 +88,10 @@ def _decode_graph(row: GraphIndexRow) -> CodeGraph:
         modules=modules,
         import_edges=edges,
         diagnostics=diagnostics,
+        documentation_references=tuple(
+            DocumentationReference(**reference)
+            for reference in payload.get("documentation_references", [])
+        ),
     )
 
 

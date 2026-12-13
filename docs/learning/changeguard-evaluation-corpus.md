@@ -52,3 +52,10 @@ The test in the depth-two scenario calls `submit`, which calls `get_total`, whic
 Across the same synthetic corpus, the two-hop signal yields TP=1, FP=0, FN=3 (P=1.00, R=0.25, F1=0.40). The union of direct-call, one-hop, and two-hop candidates yields TP=4, FP=0, FN=0 (P/R/F1=1.00/1.00/1.00). This set is small and synthetic; it does not establish general accuracy, runtime execution, or test coverage.
 
 See `changeguard-two-hop-test-impact.md` for implementation boundaries and the learning check.
+
+
+## Stages 20–27: API and documentation smoke set
+
+A separate one-case fixture changes the handler for `GET /items`, leaves `GET /health` unchanged, and includes both a qualified `api.list_items` reference and an ambiguous short `list_items` mention. The API and documentation candidate sets each match one labeled item (P/R/F1=1.00/1.00/1.00). This is an end-to-end correctness check with negative controls, not a representative benchmark.
+
+See `changeguard-api-documentation-impact.md` for evidence rules, failure cases, and the learning check.

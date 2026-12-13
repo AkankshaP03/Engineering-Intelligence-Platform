@@ -1,7 +1,9 @@
 """Revision-scoped code graph construction."""
 
 from engineering_intelligence.graph.impact import (
+    ApiImpactCandidate,
     ChangeImpactReport,
+    DocumentationImpactCandidate,
     ImpactAnalysisError,
     ImportImpact,
     ModuleChange,
@@ -21,7 +23,9 @@ from engineering_intelligence.graph.imports import (
 )
 
 __all__ = [
+    "ApiImpactCandidate",
     "ChangeImpactReport",
+    "DocumentationImpactCandidate",
     "ImpactAnalysisError",
     "ImportImpact",
     "ModuleChange",

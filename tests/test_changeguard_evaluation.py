@@ -17,6 +17,7 @@ from engineering_intelligence.parsing import parse_snapshot
 
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "changeguard_test_impact.json"
+API_DOCS_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "changeguard_api_docs.json"
 CALL_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "changeguard_test_calls.json"
 EDGE_CASE_FIXTURE_PATH = (
     Path(__file__).parent / "fixtures" / "changeguard_test_impact_edge_cases.json"
@@ -95,6 +96,48 @@ class ChangeGuardEvaluationTests(unittest.TestCase):
         self.assertEqual(symbol_metrics.precision, 1.0)
         self.assertEqual(symbol_metrics.recall, 0.5)
         self.assertEqual(symbol_metrics.f1, 2 / 3)
+
+    def _report_for_case(self, fixture: dict) -> object:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._git(root, "init", "--quiet")
+            self._git(root, "config", "user.name", "EIP evaluation")
+            self._git(root, "config", "user.email", "eip-eval@example.invalid")
+            self._write_files(root, fixture["base_files"])
+            self._git(root, "add", "--all")
+            self._git(root, "commit", "--quiet", "-m", "base fixture")
+            repository = Repository.create(
+                f"changeguard-{fixture['name']}", repository_id=uuid4()
+            )
+            base = self._build_graph(root, repository)
+            self._write_files(root, fixture["head_changes"])
+            self._git(root, "add", "--all")
+            self._git(root, "commit", "--quiet", "-m", "change API handler")
+            head = self._build_graph(root, repository)
+            return compare_graphs(base, head)
+
+    def test_labeled_fixture_measures_api_and_documentation_impact(self):
+        fixture = json.loads(API_DOCS_FIXTURE_PATH.read_text(encoding="utf-8"))
+        report = self._report_for_case(fixture)
+        api_paths = {f"{item.method} {item.route_path}" for item in report.api_candidates}
+        docs_paths = {item.documentation_path for item in report.documentation_candidates}
+        api_metrics = evaluate_test_impact(api_paths, fixture["relevant_api_routes"])
+        docs_metrics = evaluate_test_impact(
+            docs_paths, fixture["relevant_documentation_paths"]
+        )
+
+        self.assertEqual(api_paths, set(fixture["expected_api_candidates"]))
+        self.assertEqual(docs_paths, set(fixture["expected_documentation_candidates"]))
+        self.assertEqual(
+            (api_metrics.true_positives, api_metrics.false_positives, api_metrics.false_negatives),
+            (1, 0, 0),
+        )
+        self.assertEqual((api_metrics.precision, api_metrics.recall), (1.0, 1.0))
+        self.assertEqual(
+            (docs_metrics.true_positives, docs_metrics.false_positives, docs_metrics.false_negatives),
+            (1, 0, 0),
+        )
+        self.assertEqual((docs_metrics.precision, docs_metrics.recall), (1.0, 1.0))
 
     def test_test_call_evidence_filters_imports_without_direct_calls(self):
         fixture = json.loads(CALL_FIXTURE_PATH.read_text(encoding="utf-8"))
