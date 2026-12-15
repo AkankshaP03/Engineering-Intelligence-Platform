@@ -16,7 +16,7 @@ from engineering_intelligence.ingestion.snapshot import (
     RepositorySnapshot,
     UnsafeRepositoryEntry,
     should_include_source_path,
-    snapshot_repository,
+    snapshot_paths,
 )
 
 
@@ -54,7 +54,7 @@ def _run_git_metadata(
     """Run a fixed Git metadata command with bounded output and wall time."""
     try:
         process = subprocess.Popen(
-            ["git", "-C", str(root), *arguments],
+            ["git", "-c", "core.fsmonitor=false", "-C", str(root), *arguments],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             env=_git_environment(),
@@ -145,11 +145,13 @@ def snapshot_git_revision(
     *,
     limits: IngestionLimits = IngestionLimits(),
 ) -> RepositorySnapshot:
-    """Snapshot a clean checkout only when its selected files match ``revision``.
+    """Snapshot the allowlisted files of ``revision`` from a checkout at that commit.
 
     Git is used only to read the repository root, HEAD, and commit tree. The
-    working-tree files are hashed with Git's blob-object algorithm and checked
-    against that tree; repository source, hooks, and filters are not executed.
+    commit tree defines the file set, so ignored or untracked working-tree
+    files (for example ``.pytest_cache/``) are never read. Each listed file is
+    hashed with Git's blob-object algorithm and must match the tree; repository
+    source, hooks, and filters are not executed.
     """
     if repository.id != revision.repository_id:
         raise RevisionCheckoutMismatch("revision belongs to a different repository")
@@ -177,12 +179,15 @@ def snapshot_git_revision(
         raise RevisionCheckoutMismatch("checkout HEAD does not match the requested revision")
 
     expected_blobs = _tree_blobs(resolved_root, revision.commit_sha, limits)
-    snapshot = snapshot_repository(resolved_root, limits=limits)
-    snapshot_files = {item.path: item for item in snapshot.files}
-    if set(snapshot_files) != set(expected_blobs):
+    try:
+        snapshot = snapshot_paths(resolved_root, expected_blobs, limits=limits)
+    except IngestionLimitExceeded:
+        raise
+    except IngestionError as error:
         raise RevisionCheckoutMismatch(
-            "snapshot file paths do not match the requested commit tree"
-        )
+            "checkout is missing or replaces a file from the requested commit tree"
+        ) from error
+    snapshot_files = {item.path: item for item in snapshot.files}
 
     algorithm = "sha1" if len(revision.commit_sha) == 40 else "sha256"
     for path, item in snapshot_files.items():

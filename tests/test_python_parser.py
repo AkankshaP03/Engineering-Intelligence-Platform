@@ -200,5 +200,22 @@ class PythonParserTests(unittest.TestCase):
             self.assertEqual(first.modules[0].imports, ())
 
 
+class ParserResourceLimitTests(unittest.TestCase):
+    def test_deeply_nested_source_becomes_diagnostic_without_stopping_other_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "deep.py").write_text(
+                "value = " + "+".join(["item"] * 3000) + "\n",
+                encoding="utf-8",
+            )
+            (root / "ok.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+
+            parsed = parse_snapshot(snapshot_repository(root))
+
+        self.assertEqual([module.path for module in parsed.modules], ["ok.py"])
+        self.assertEqual([item.path for item in parsed.diagnostics], ["deep.py"])
+        self.assertIn("nesting", parsed.diagnostics[0].message)
+
+
 if __name__ == "__main__":
     unittest.main()

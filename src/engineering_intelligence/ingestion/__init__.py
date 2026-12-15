@@ -7,6 +7,7 @@ from engineering_intelligence.ingestion.snapshot import (
     IngestionLimits,
     InvalidRepositoryRoot,
     RepositorySnapshot,
+    snapshot_paths,
     snapshot_repository,
 )
 from engineering_intelligence.ingestion.revision import (
@@ -24,6 +25,7 @@ __all__ = [
     "InvalidRepositoryRoot",
     "RepositorySnapshot",
     "RevisionCheckoutMismatch",
+    "snapshot_paths",
     "snapshot_repository",
     "snapshot_git_revision",
 ]

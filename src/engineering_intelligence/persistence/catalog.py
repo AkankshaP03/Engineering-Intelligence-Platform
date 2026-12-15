@@ -46,18 +46,21 @@ def get_repository(
     session: Session,
     repository_id: UUID,
     *,
-    owner_id: UUID | None = None,
-):
-    """Return a repository record, optionally scoped to its owner."""
-    if owner_id is None:
-        row = session.get(RepositoryRow, repository_id)
-    else:
-        row = session.scalar(
-            select(RepositoryRow).where(
-                RepositoryRow.id == repository_id,
-                RepositoryRow.owner_id == owner_id,
-            )
+    owner_id: UUID,
+) -> Optional[Repository]:
+    """Return a repository only when it belongs to ``owner_id``.
+
+    The owner is mandatory so that no caller can perform an unscoped lookup by
+    omitting it. Rows without an owner are never returned.
+    """
+    if not isinstance(owner_id, UUID):
+        raise TypeError("owner_id must be a UUID")
+    row = session.scalar(
+        select(RepositoryRow).where(
+            RepositoryRow.id == repository_id,
+            RepositoryRow.owner_id == owner_id,
         )
+    )
     return _to_repository(row) if row is not None else None
 
 

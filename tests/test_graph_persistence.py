@@ -4,6 +4,7 @@ import unittest
 from uuid import uuid4
 
 from sqlalchemy import create_engine, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -18,9 +19,15 @@ from engineering_intelligence.parsing.python_ast import ParsedSymbol
 from engineering_intelligence.persistence.catalog import (
     create_repository,
     create_revision,
+    get_repository,
 )
 from engineering_intelligence.persistence.database import Base
-from engineering_intelligence.persistence.graphs import get_code_graph, save_code_graph
+from engineering_intelligence.persistence.graphs import (
+    GRAPH_SCHEMA_VERSION,
+    UnsupportedGraphSchema,
+    get_code_graph,
+    save_code_graph,
+)
 from engineering_intelligence.persistence.models import GraphIndexRow
 
 
@@ -182,6 +189,47 @@ class GraphPersistenceTests(unittest.TestCase):
 
         self.assertEqual(count, 1)
         self.assertEqual(loaded, replacement)
+
+    def test_graph_artifact_records_schema_version_and_rejects_unknown_versions(self):
+        with self.session_factory() as session:
+            self.assertTrue(save_code_graph(session, self.graph, owner_id=self.owner_id))
+            row = session.get(
+                GraphIndexRow,
+                (self.repository.id, self.revision.commit_sha),
+            )
+            self.assertEqual(row.graph_data["schema_version"], GRAPH_SCHEMA_VERSION)
+            future = dict(row.graph_data)
+            future["schema_version"] = GRAPH_SCHEMA_VERSION + 1
+            row.graph_data = future
+            session.commit()
+            with self.assertRaises(UnsupportedGraphSchema):
+                get_code_graph(
+                    session,
+                    self.repository.id,
+                    self.revision.commit_sha,
+                    owner_id=self.owner_id,
+                )
+
+    def test_sqlite_enforces_the_revision_foreign_key(self):
+        with self.session_factory() as session:
+            session.add(
+                GraphIndexRow(
+                    repository_id=self.repository.id,
+                    commit_sha="e" * 40,
+                    snapshot_sha256="a" * 64,
+                    graph_data={},
+                )
+            )
+            with self.assertRaises(IntegrityError):
+                session.commit()
+
+    def test_repository_lookup_requires_an_owner(self):
+        with self.session_factory() as session:
+            with self.assertRaises(TypeError):
+                get_repository(session, self.repository.id)  # type: ignore[call-arg]
+            self.assertIsNone(
+                get_repository(session, self.repository.id, owner_id=self.other_owner_id)
+            )
 
 
 if __name__ == "__main__":

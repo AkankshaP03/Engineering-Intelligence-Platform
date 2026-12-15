@@ -15,7 +15,7 @@ Repository + Revision + checkout root
   → build revision-scoped module nodes and import edges
 ```
 
-The Git calls are fixed metadata reads with no shell, stdout bounded to 32 MB, and a timeout. Source files, hooks, and Git filters are not executed. The snapshot operation rejects an untracked included file, changed included bytes, or a checkout at another HEAD instead of attaching the wrong revision label.
+The Git calls are fixed metadata reads with no shell, stdout bounded to 32 MB, and a timeout. Source files, hooks, and Git filters are not executed. The snapshot operation rejects a missing or replaced tracked file, changed included bytes, or a checkout at another HEAD instead of attaching the wrong revision label. Since Stage 36 it reads only paths listed in the commit tree, so untracked and ignored files are skipped rather than rejected.
 
 The association between a `Repository` UUID and a local checkout is selected by the caller; the current Repository record has no remote URL to verify that mapping. The commit and included file bytes are verified locally, but remote repository ownership is not.
 

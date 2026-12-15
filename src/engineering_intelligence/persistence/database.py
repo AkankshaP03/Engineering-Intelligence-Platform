@@ -3,7 +3,8 @@
 import os
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 
@@ -15,6 +16,22 @@ DATABASE_URL = os.getenv(
 
 class Base(DeclarativeBase):
     """Base class for SQLAlchemy persistence models."""
+
+
+@event.listens_for(Engine, "connect")
+def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
+    """Enforce foreign keys and cascades on SQLite, which disables them by default.
+
+    PostgreSQL always enforces them; this keeps local development and tests
+    consistent with that behavior for every SQLAlchemy engine in the process.
+    """
+    module = type(dbapi_connection).__module__
+    if module.startswith("sqlite3") or module.startswith("pysqlite"):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+        finally:
+            cursor.close()
 
 
 _engine_options = {"pool_pre_ping": True}

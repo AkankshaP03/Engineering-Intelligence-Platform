@@ -54,9 +54,83 @@ from engineering_intelligence.persistence.catalog import (
 from engineering_intelligence.persistence.database import SessionLocal, get_session
 from engineering_intelligence.persistence.graphs import (
     GraphPersistenceLimitExceeded,
+    UnsupportedGraphSchema,
     get_code_graph,
     save_code_graph,
 )
+
+
+# One row per ChangeGuard evidence signal: report attribute, response count
+# field, and response item model. Each signal stays a separate, labeled list;
+# this table only removes repeated count/clip/truncation code.
+_CHANGE_IMPACT_SIGNALS = (
+    ("changed_files", "changed_file_count", FileChangeResponse),
+    ("changed_modules", "changed_module_count", ModuleChangeResponse),
+    ("changed_symbols", "changed_symbol_count", SymbolChangeResponse),
+    ("import_impacts", "import_impact_count", ImportImpactResponse),
+    ("test_candidates", "test_candidate_count", TestImpactResponse),
+    ("symbol_test_candidates", "symbol_test_candidate_count", SymbolTestImpactResponse),
+    ("test_call_candidates", "test_call_candidate_count", TestCallImpactResponse),
+    (
+        "test_call_path_candidates",
+        "test_call_path_candidate_count",
+        TestCallPathImpactResponse,
+    ),
+    (
+        "test_call_two_hop_candidates",
+        "test_call_two_hop_candidate_count",
+        TestCallTwoHopImpactResponse,
+    ),
+    ("api_candidates", "api_candidate_count", ApiImpactResponse),
+    (
+        "documentation_candidates",
+        "documentation_candidate_count",
+        DocumentationImpactResponse,
+    ),
+)
+
+
+def _not_found(detail: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
+
+
+def _require_owned_repository(
+    session: Session, repository_id: UUID, principal: AuthenticatedPrincipal
+) -> Repository:
+    repository = get_repository(session, repository_id, owner_id=principal.owner_id)
+    if repository is None:
+        raise _not_found("Repository not found")
+    return repository
+
+
+def _validated_revision(
+    repository_id: UUID, commit_sha: str, *, detail: str | None = None
+) -> Revision:
+    """Apply the domain full-hash rule to path parameters as well as bodies."""
+    try:
+        return Revision(repository_id=repository_id, commit_sha=commit_sha)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=detail or str(exc),
+        ) from exc
+
+
+def _load_graph(
+    session: Session,
+    repository_id: UUID,
+    commit_sha: str,
+    principal: AuthenticatedPrincipal,
+) -> CodeGraph | None:
+    try:
+        return get_code_graph(
+            session, repository_id, commit_sha, owner_id=principal.owner_id
+        )
+    except UnsupportedGraphSchema as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Stored graph uses an unsupported schema; re-index the revision",
+        ) from exc
 
 
 def _graph_analysis_response(graph: CodeGraph) -> GraphAnalysisResponse:
@@ -130,12 +204,7 @@ def create_app(
         principal: AuthenticatedPrincipal = Depends(require_principal),
         session: Session = Depends(get_session),
     ):
-        repository = get_repository(session, repository_id, owner_id=principal.owner_id)
-        if repository is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Repository not found",
-            )
+        repository = _require_owned_repository(session, repository_id, principal)
         return RepositoryResponse.model_validate(repository)
 
     @app.post(
@@ -151,12 +220,7 @@ def create_app(
         principal: AuthenticatedPrincipal = Depends(require_principal),
         session: Session = Depends(get_session),
     ):
-        repository = get_repository(session, repository_id, owner_id=principal.owner_id)
-        if repository is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Repository not found",
-            )
+        _require_owned_repository(session, repository_id, principal)
 
         revision = Revision(
             repository_id=repository_id,
@@ -164,10 +228,7 @@ def create_app(
         )
         result = create_revision(session, revision, owner_id=principal.owner_id)
         if result is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Repository not found",
-            )
+            raise _not_found("Repository not found")
         saved, created = result
         if not created:
             response.status_code = status.HTTP_200_OK
@@ -184,24 +245,8 @@ def create_app(
         principal: AuthenticatedPrincipal = Depends(require_principal),
         session: Session = Depends(get_session),
     ):
-        repository = get_repository(session, repository_id, owner_id=principal.owner_id)
-        if repository is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Repository not found",
-            )
-        # Apply the same full-hash rule to path parameters as request bodies.
-        try:
-            revision = Revision(
-                repository_id=repository_id,
-                commit_sha=commit_sha,
-            )
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=str(exc),
-            ) from exc
-
+        _require_owned_repository(session, repository_id, principal)
+        revision = _validated_revision(repository_id, commit_sha)
         saved = get_revision(
             session,
             revision.repository_id,
@@ -209,10 +254,7 @@ def create_app(
             owner_id=principal.owner_id,
         )
         if saved is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Revision not found",
-            )
+            raise _not_found("Revision not found")
         return RevisionResponse.model_validate(saved)
 
     @app.get(
@@ -226,24 +268,12 @@ def create_app(
         principal: AuthenticatedPrincipal = Depends(require_principal),
         session: Session = Depends(get_session),
     ):
-        try:
-            revision = Revision(repository_id=repository_id, commit_sha=commit_sha)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="A full commit SHA is required",
-            ) from exc
-        graph = get_code_graph(
-            session,
-            repository_id,
-            revision.commit_sha,
-            owner_id=principal.owner_id,
+        revision = _validated_revision(
+            repository_id, commit_sha, detail="A full commit SHA is required"
         )
+        graph = _load_graph(session, repository_id, revision.commit_sha, principal)
         if graph is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Graph index not found",
-            )
+            raise _not_found("Graph index not found")
         return _graph_analysis_response(graph)
 
     @app.post(
@@ -257,20 +287,10 @@ def create_app(
         principal: AuthenticatedPrincipal = Depends(require_principal),
         session: Session = Depends(get_session),
     ):
-        repository = get_repository(session, repository_id, owner_id=principal.owner_id)
-        if repository is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Repository not found",
-            )
-        try:
-            revision = Revision(repository_id=repository_id, commit_sha=commit_sha)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="A full commit SHA is required",
-            ) from exc
-
+        repository = _require_owned_repository(session, repository_id, principal)
+        revision = _validated_revision(
+            repository_id, commit_sha, detail="A full commit SHA is required"
+        )
         registered_revision = get_revision(
             session,
             repository_id,
@@ -278,10 +298,7 @@ def create_app(
             owner_id=principal.owner_id,
         )
         if registered_revision is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Revision not found",
-            )
+            raise _not_found("Revision not found")
         if not configured_checkout_root:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -326,10 +343,7 @@ def create_app(
                 detail="Extracted graph exceeds the configured persistence limit",
             ) from exc
         if not saved:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Revision not found",
-            )
+            raise _not_found("Revision not found")
         return _graph_analysis_response(graph)
 
     @app.post(
@@ -344,63 +358,36 @@ def create_app(
         principal: AuthenticatedPrincipal = Depends(require_principal),
         session: Session = Depends(get_session),
     ):
-        repository = get_repository(session, repository_id, owner_id=principal.owner_id)
-        if repository is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Repository not found",
-            )
-
-        try:
-            base_revision = Revision(
-                repository_id=repository_id,
-                commit_sha=payload.base_commit_sha,
-            )
-            head_revision = Revision(
-                repository_id=repository_id,
-                commit_sha=payload.head_commit_sha,
-            )
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Full commit SHAs are required",
-            ) from exc
-
-        base_registered = get_revision(
-            session,
+        _require_owned_repository(session, repository_id, principal)
+        base_revision = _validated_revision(
             repository_id,
-            base_revision.commit_sha,
-            owner_id=principal.owner_id,
+            payload.base_commit_sha,
+            detail="Full commit SHAs are required",
         )
-        head_registered = get_revision(
-            session,
+        head_revision = _validated_revision(
             repository_id,
-            head_revision.commit_sha,
-            owner_id=principal.owner_id,
+            payload.head_commit_sha,
+            detail="Full commit SHAs are required",
         )
-        if base_registered is None or head_registered is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Revision not found",
-            )
 
-        base_graph = get_code_graph(
-            session,
-            repository_id,
-            base_registered.commit_sha,
-            owner_id=principal.owner_id,
-        )
-        head_graph = get_code_graph(
-            session,
-            repository_id,
-            head_registered.commit_sha,
-            owner_id=principal.owner_id,
+        registered = [
+            get_revision(
+                session,
+                repository_id,
+                revision.commit_sha,
+                owner_id=principal.owner_id,
+            )
+            for revision in (base_revision, head_revision)
+        ]
+        if any(item is None for item in registered):
+            raise _not_found("Revision not found")
+
+        base_graph, head_graph = (
+            _load_graph(session, repository_id, item.commit_sha, principal)
+            for item in registered
         )
         if base_graph is None or head_graph is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Graph index not found for one or both revisions",
-            )
+            raise _not_found("Graph index not found for one or both revisions")
 
         try:
             report = compare_graphs(base_graph, head_graph)
@@ -410,86 +397,25 @@ def create_app(
                 detail="Stored graphs cannot be compared",
             ) from exc
 
+        signal_fields: dict[str, object] = {}
+        truncated = False
+        for attribute, count_field, item_model in _CHANGE_IMPACT_SIGNALS:
+            items = getattr(report, attribute)
+            signal_fields[count_field] = len(items)
+            signal_fields[attribute] = [
+                item_model.model_validate(item, from_attributes=True)
+                for item in items[:limit]
+            ]
+            truncated = truncated or len(items) > limit
+
         return ChangeImpactResponse(
             repository_id=report.repository_id,
             base_commit_sha=report.base_commit_sha,
             head_commit_sha=report.head_commit_sha,
             base_snapshot_sha256=base_graph.snapshot_sha256,
             head_snapshot_sha256=head_graph.snapshot_sha256,
-            changed_file_count=len(report.changed_files),
-            changed_module_count=len(report.changed_modules),
-            changed_symbol_count=len(report.changed_symbols),
-            import_impact_count=len(report.import_impacts),
-            test_candidate_count=len(report.test_candidates),
-            symbol_test_candidate_count=len(report.symbol_test_candidates),
-            test_call_candidate_count=len(report.test_call_candidates),
-            test_call_path_candidate_count=len(report.test_call_path_candidates),
-            test_call_two_hop_candidate_count=len(report.test_call_two_hop_candidates),
-            api_candidate_count=len(report.api_candidates),
-            documentation_candidate_count=len(report.documentation_candidates),
-            changed_files=[
-                FileChangeResponse.model_validate(change, from_attributes=True)
-                for change in report.changed_files[:limit]
-            ],
-            changed_modules=[
-                ModuleChangeResponse.model_validate(change, from_attributes=True)
-                for change in report.changed_modules[:limit]
-            ],
-            changed_symbols=[
-                SymbolChangeResponse.model_validate(change, from_attributes=True)
-                for change in report.changed_symbols[:limit]
-            ],
-            import_impacts=[
-                ImportImpactResponse.model_validate(impact, from_attributes=True)
-                for impact in report.import_impacts[:limit]
-            ],
-            test_candidates=[
-                TestImpactResponse.model_validate(candidate, from_attributes=True)
-                for candidate in report.test_candidates[:limit]
-            ],
-            symbol_test_candidates=[
-                SymbolTestImpactResponse.model_validate(candidate, from_attributes=True)
-                for candidate in report.symbol_test_candidates[:limit]
-            ],
-            test_call_candidates=[
-                TestCallImpactResponse.model_validate(candidate, from_attributes=True)
-                for candidate in report.test_call_candidates[:limit]
-            ],
-            test_call_path_candidates=[
-                TestCallPathImpactResponse.model_validate(
-                    candidate, from_attributes=True
-                )
-                for candidate in report.test_call_path_candidates[:limit]
-            ],
-            test_call_two_hop_candidates=[
-                TestCallTwoHopImpactResponse.model_validate(
-                    candidate, from_attributes=True
-                )
-                for candidate in report.test_call_two_hop_candidates[:limit]
-            ],
-            api_candidates=[
-                ApiImpactResponse.model_validate(candidate, from_attributes=True)
-                for candidate in report.api_candidates[:limit]
-            ],
-            documentation_candidates=[
-                DocumentationImpactResponse.model_validate(
-                    candidate, from_attributes=True
-                )
-                for candidate in report.documentation_candidates[:limit]
-            ],
-            truncated=(
-                len(report.changed_files) > limit
-                or len(report.changed_modules) > limit
-                or len(report.changed_symbols) > limit
-                or len(report.import_impacts) > limit
-                or len(report.test_candidates) > limit
-                or len(report.symbol_test_candidates) > limit
-                or len(report.test_call_candidates) > limit
-                or len(report.test_call_path_candidates) > limit
-                or len(report.test_call_two_hop_candidates) > limit
-                or len(report.api_candidates) > limit
-                or len(report.documentation_candidates) > limit
-            ),
+            truncated=truncated,
+            **signal_fields,
         )
 
     return app

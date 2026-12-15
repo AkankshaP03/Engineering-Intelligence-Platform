@@ -121,7 +121,8 @@ class ParsedSnapshot:
     files: tuple[ParsedFileRecord, ...] = ()
 
 
-def _is_test_module(path: str) -> bool:
+def is_test_module(path: str) -> bool:
+    """Return whether ``path`` follows a common Python test-file convention."""
     source_path = PurePosixPath(path)
     if source_path.suffix.lower() != ".py":
         return False
@@ -342,6 +343,13 @@ class _FunctionBindingsVisitor(ast.NodeVisitor):
 def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, ParseDiagnostic | None]:
     try:
         tree = ast.parse(content, filename=path, mode="exec", type_comments=True)
+    except RecursionError:
+        return None, ParseDiagnostic(
+            path=path,
+            line=None,
+            column=None,
+            message="source nesting exceeds the parser's analysis limit",
+        )
     except SyntaxError as error:
         return None, ParseDiagnostic(
             path=path,
@@ -357,10 +365,21 @@ def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, Parse
             message="source encoding could not be decoded",
         )
 
-    visitor = _PythonFactsVisitor(collect_test_calls=_is_test_module(path))
-    visitor.visit(tree)
+    visitor = _PythonFactsVisitor(collect_test_calls=is_test_module(path))
     binding_visitor = _FunctionBindingsVisitor()
-    binding_visitor.visit(tree)
+    try:
+        visitor.visit(tree)
+        binding_visitor.visit(tree)
+    except RecursionError:
+        # Recursive AST traversal and ``ast.dump`` fingerprints exceed the
+        # interpreter stack on deeply nested expressions. Isolate the file as
+        # a diagnostic so one input cannot abort analysis of the snapshot.
+        return None, ParseDiagnostic(
+            path=path,
+            line=None,
+            column=None,
+            message="source nesting exceeds the parser's analysis limit",
+        )
 
     def annotate_shadowing(call: CallReference) -> CallReference:
         return CallReference(

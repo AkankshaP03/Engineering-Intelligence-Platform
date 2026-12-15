@@ -97,7 +97,7 @@ class RevisionBoundGraphTests(unittest.TestCase):
                 limits=IngestionLimits(max_git_metadata_bytes=1),
             )
 
-    def test_rejects_wrong_head_modified_tracked_and_untracked_source(self):
+    def test_rejects_wrong_head_modified_and_missing_tracked_source(self):
         root, repository, revision = self._repository({"app.py": "value = 1\n"})
 
         (root / "app.py").write_text("value = 2\n", encoding="utf-8")
@@ -105,14 +105,37 @@ class RevisionBoundGraphTests(unittest.TestCase):
             snapshot_git_revision(root, repository, revision)
 
         (root / "app.py").write_text("value = 1\n", encoding="utf-8")
-        (root / "extra.py").write_text("untracked = True\n", encoding="utf-8")
+        (root / "app.py").unlink()
         with self.assertRaises(RevisionCheckoutMismatch):
             snapshot_git_revision(root, repository, revision)
 
-        (root / "extra.py").unlink()
+        (root / "app.py").write_text("value = 1\n", encoding="utf-8")
         (root / "app.py").write_text("value = 3\n", encoding="utf-8")
         self._git(root, "add", "--all")
         self._git(root, "commit", "--quiet", "-m", "second")
+        with self.assertRaises(RevisionCheckoutMismatch):
+            snapshot_git_revision(root, repository, revision)
+
+    def test_ignores_untracked_and_gitignored_working_tree_files(self):
+        root, repository, revision = self._repository(
+            {".gitignore": ".pytest_cache/\n", "app.py": "value = 1\n"}
+        )
+        cache = root / ".pytest_cache"
+        cache.mkdir()
+        (cache / "README.md").write_text("generated\n", encoding="utf-8")
+        (root / "extra.py").write_text("untracked = True\n", encoding="utf-8")
+
+        snapshot = snapshot_git_revision(root, repository, revision)
+
+        self.assertEqual([item.path for item in snapshot.files], ["app.py"])
+
+    def test_rejects_tracked_file_replaced_by_symlink(self):
+        root, repository, revision = self._repository(
+            {"app.py": "value = 1\n", "other.py": "value = 1\n"}
+        )
+        (root / "app.py").unlink()
+        (root / "app.py").symlink_to(root / "other.py")
+
         with self.assertRaises(RevisionCheckoutMismatch):
             snapshot_git_revision(root, repository, revision)
 

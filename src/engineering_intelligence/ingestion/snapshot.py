@@ -163,6 +163,88 @@ def _snapshot_digest(files: Iterable[FileSnapshot]) -> str:
     return digest.hexdigest()
 
 
+def _resolve_root(root: str | os.PathLike[str]) -> Path:
+    try:
+        resolved_root = Path(root).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise InvalidRepositoryRoot("repository root does not exist or cannot be resolved") from error
+    if not resolved_root.is_dir():
+        raise InvalidRepositoryRoot("repository root must be a directory")
+    return resolved_root
+
+
+def snapshot_paths(
+    root: str | os.PathLike[str],
+    relative_paths: Iterable[str],
+    *,
+    limits: IngestionLimits = IngestionLimits(),
+) -> RepositorySnapshot:
+    """Read only the listed root-relative POSIX paths into a bounded snapshot.
+
+    Used for Git-revision snapshots, where the commit tree (not the working
+    directory listing) defines which files belong to the revision. Ignored or
+    untracked working-tree files are therefore never read. Each listed path
+    must be a regular, non-symlink file whose resolved location stays inside
+    ``root``; a missing path raises ``IngestionError``.
+    """
+    resolved_root = _resolve_root(root)
+    files: list[FileSnapshot] = []
+    total_bytes = 0
+    for relative_path in sorted(set(relative_paths)):
+        pure_path = PurePosixPath(relative_path)
+        if (
+            not relative_path
+            or pure_path.is_absolute()
+            or any(part in {"", ".", ".."} for part in pure_path.parts)
+        ):
+            raise UnsafeRepositoryEntry("snapshot path must be a normalized relative path")
+        path = resolved_root.joinpath(*pure_path.parts)
+        try:
+            file_stat = path.lstat()
+            resolved_path = path.resolve(strict=True)
+            resolved_path.relative_to(resolved_root)
+        except ValueError as error:
+            raise UnsafeRepositoryEntry(
+                f"repository file resolves outside the selected root: {pure_path.name!r}"
+            ) from error
+        except OSError as error:
+            raise IngestionError(
+                f"could not inspect repository file {pure_path.name!r}"
+            ) from error
+        if stat.S_ISLNK(file_stat.st_mode) or not stat.S_ISREG(file_stat.st_mode):
+            raise UnsafeRepositoryEntry(
+                f"repository entry is not a regular file: {pure_path.name!r}"
+            )
+        if len(files) >= limits.max_files:
+            raise IngestionLimitExceeded(f"snapshot exceeds the {limits.max_files}-file limit")
+        if file_stat.st_size > limits.max_file_bytes:
+            raise IngestionLimitExceeded(
+                f"file exceeds the {limits.max_file_bytes}-byte per-file limit: "
+                f"{pure_path.name!r}"
+            )
+        content = _read_bounded(path, limits.max_file_bytes)
+        total_bytes += len(content)
+        if total_bytes > limits.max_total_bytes:
+            raise IngestionLimitExceeded(
+                f"snapshot exceeds the {limits.max_total_bytes}-byte total limit"
+            )
+        files.append(
+            FileSnapshot(
+                path=relative_path,
+                size_bytes=len(content),
+                sha256=hashlib.sha256(content).hexdigest(),
+                content=content,
+            )
+        )
+
+    frozen_files = tuple(files)
+    return RepositorySnapshot(
+        files=frozen_files,
+        sha256=_snapshot_digest(frozen_files),
+        total_bytes=total_bytes,
+    )
+
+
 def snapshot_repository(
     root: str | os.PathLike[str],
     *,
@@ -175,12 +257,7 @@ def snapshot_repository(
     and only known text-oriented suffixes are considered. Returned paths are
     relative to the repository and use POSIX separators on every platform.
     """
-    try:
-        resolved_root = Path(root).expanduser().resolve(strict=True)
-    except (OSError, RuntimeError) as error:
-        raise InvalidRepositoryRoot("repository root does not exist or cannot be resolved") from error
-    if not resolved_root.is_dir():
-        raise InvalidRepositoryRoot("repository root must be a directory")
+    resolved_root = _resolve_root(root)
 
     files: list[FileSnapshot] = []
     total_bytes = 0

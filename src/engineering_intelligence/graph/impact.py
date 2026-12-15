@@ -5,8 +5,14 @@ from pathlib import PurePosixPath
 from typing import Literal
 from uuid import UUID
 
-from engineering_intelligence.graph.imports import CodeGraph, FileNode, ImportEdge
-from engineering_intelligence.parsing.python_ast import ParsedSymbol
+from engineering_intelligence.graph.imports import (
+    CodeGraph,
+    FileNode,
+    ImportEdge,
+    ModuleNode,
+)
+from engineering_intelligence.parsing.python_ast import CallReference, ParsedSymbol
+from engineering_intelligence.parsing.python_ast import is_test_module as _is_test_module
 
 
 ChangeKind = Literal["added", "removed", "modified"]
@@ -371,17 +377,6 @@ def _impacts_for_side(
     return impacts
 
 
-def _is_test_module(path: str) -> bool:
-    source_path = PurePosixPath(path)
-    if source_path.suffix.lower() != ".py":
-        return False
-    return (
-        any(part.lower() in {"test", "tests"} for part in source_path.parts[:-1])
-        or source_path.name.startswith("test_")
-        or source_path.name.endswith("_test.py")
-    )
-
-
 def _test_candidates(impacts: list[ImportImpact]) -> tuple[TestImpactCandidate, ...]:
     grouped: dict[tuple[str, str], dict[RevisionSide, set[int]]] = {}
     for impact in impacts:
@@ -403,32 +398,93 @@ def _test_candidates(impacts: list[ImportImpact]) -> tuple[TestImpactCandidate, 
     )
 
 
-def _symbol_test_candidates(
-    base: CodeGraph,
-    head: CodeGraph,
-    changed_symbols: tuple[SymbolChange, ...],
-) -> tuple[SymbolTestImpactCandidate, ...]:
-    changed_by_path: dict[str, set[str]] = {}
-    for symbol in changed_symbols:
-        # Import statements name module-level declarations; do not infer an
-        # imported class as evidence for a changed method inside that class.
-        if "." not in symbol.qualified_name:
-            changed_by_path.setdefault(symbol.path, set()).add(symbol.qualified_name)
+@dataclass(frozen=True)
+class _SideIndex:
+    """Lookup tables for one revision graph, built once per comparison."""
 
+    modules: tuple[ModuleNode, ...]
+    modules_by_path: dict[str, ModuleNode]
+    resolved_imports: dict[str, tuple[ImportEdge, ...]]
+    calls_in_scope: dict[tuple[str, str], tuple[CallReference, ...]]
+
+
+def _side_index(graph: CodeGraph) -> _SideIndex:
+    resolved: dict[str, list[ImportEdge]] = {}
+    for edge in graph.import_edges:
+        if edge.resolution_status == "resolved" and edge.target_path is not None:
+            resolved.setdefault(edge.source_path, []).append(edge)
+    calls: dict[tuple[str, str], list[CallReference]] = {}
+    for module in graph.modules:
+        for call in module.imported_calls:
+            if not call.is_shadowed:
+                calls.setdefault((module.path, call.scope), []).append(call)
+    return _SideIndex(
+        modules=graph.modules,
+        modules_by_path={module.path: module for module in graph.modules},
+        resolved_imports={path: tuple(edges) for path, edges in resolved.items()},
+        calls_in_scope={key: tuple(items) for key, items in calls.items()},
+    )
+
+
+def _changed_top_level_by_path(
+    changed_symbols: tuple[SymbolChange, ...],
+) -> dict[str, frozenset[str]]:
+    # Import statements name module-level declarations; do not infer an
+    # imported class as evidence for a changed method inside that class.
+    grouped: dict[str, set[str]] = {}
+    for symbol in changed_symbols:
+        if "." not in symbol.qualified_name:
+            grouped.setdefault(symbol.path, set()).add(symbol.qualified_name)
+    return {path: frozenset(names) for path, names in grouped.items()}
+
+
+def _bound_names(
+    edge: ImportEdge, allowed: frozenset[str] | None = None
+) -> dict[str, str]:
+    """Map each local name an import binds to the imported declaration name."""
+    return {
+        alias or name: name
+        for name, alias in edge.imported_names
+        if allowed is None or name in allowed
+    }
+
+
+def _import_visible_in(edge: ImportEdge, scope: str) -> bool:
+    return edge.source_scope is None or edge.source_scope == scope
+
+
+def _new_sides(slot_count: int) -> dict[RevisionSide, list[tuple[set[int], set[int]]]]:
+    return {
+        "base": [(set(), set()) for _ in range(slot_count)],
+        "head": [(set(), set()) for _ in range(slot_count)],
+    }
+
+
+def _lines(values: set[int]) -> tuple[int, ...]:
+    return tuple(sorted(values))
+
+
+def _test_import_edges(index: _SideIndex):
+    """Resolved imports from recognized test modules into non-test modules."""
+    for source_path, edges in index.resolved_imports.items():
+        if not _is_test_module(source_path):
+            continue
+        for edge in edges:
+            if not _is_test_module(edge.target_path or ""):
+                yield edge
+
+
+def _symbol_test_candidates(
+    indexes: dict[RevisionSide, _SideIndex],
+    changed_by_path: dict[str, frozenset[str]],
+) -> tuple[SymbolTestImpactCandidate, ...]:
     grouped: dict[tuple[str, str, str], dict[RevisionSide, set[int]]] = {}
-    for side, graph in (("base", base), ("head", head)):
-        for edge in graph.import_edges:
-            if (
-                edge.resolution_status != "resolved"
-                or edge.target_path is None
-                or not _is_test_module(edge.source_path)
-                or _is_test_module(edge.target_path)
-            ):
-                continue
-            changed_names = changed_by_path.get(edge.target_path, set())
+    for side, index in indexes.items():
+        for edge in _test_import_edges(index):
+            changed_names = changed_by_path.get(edge.target_path or "", frozenset())
             imported_names = {name for name, _alias in edge.imported_names}
             for name in sorted(changed_names & imported_names):
-                key = (edge.source_path, edge.target_path, name)
+                key = (edge.source_path, edge.target_path or "", name)
                 grouped.setdefault(key, {"base": set(), "head": set()})[side].add(
                     edge.source_line
                 )
@@ -438,206 +494,162 @@ def _symbol_test_candidates(
             test_path=test_path,
             changed_module_path=changed_path,
             changed_symbol=symbol_name,
-            base_import_lines=tuple(sorted(sides["base"])),
-            head_import_lines=tuple(sorted(sides["head"])),
+            base_import_lines=_lines(sides["base"]),
+            head_import_lines=_lines(sides["head"]),
         )
         for (test_path, changed_path, symbol_name), sides in sorted(grouped.items())
     )
 
 
 def _test_call_candidates(
-    base: CodeGraph,
-    head: CodeGraph,
-    changed_symbols: tuple[SymbolChange, ...],
+    indexes: dict[RevisionSide, _SideIndex],
+    changed_by_path: dict[str, frozenset[str]],
 ) -> tuple[TestCallImpactCandidate, ...]:
-    changed_by_path: dict[str, set[str]] = {}
-    for symbol in changed_symbols:
-        if "." not in symbol.qualified_name:
-            changed_by_path.setdefault(symbol.path, set()).add(symbol.qualified_name)
-
-    grouped: dict[tuple[str, str, str], dict[RevisionSide, dict[str, set[int]]]] = {}
-    for side, graph in (("base", base), ("head", head)):
-        modules_by_path = {module.path: module for module in graph.modules}
-        for edge in graph.import_edges:
-            if (
-                edge.resolution_status != "resolved"
-                or edge.target_path is None
-                or not _is_test_module(edge.source_path)
-                or _is_test_module(edge.target_path)
-            ):
-                continue
-            changed_names = changed_by_path.get(edge.target_path, set())
-            matching_imports = {
-                alias or imported_name: imported_name
-                for imported_name, alias in edge.imported_names
-                if imported_name in changed_names
-            }
+    grouped: dict[tuple[str, str, str], dict[RevisionSide, list[tuple[set[int], set[int]]]]] = {}
+    for side, index in indexes.items():
+        for edge in _test_import_edges(index):
+            matching_imports = _bound_names(
+                edge, changed_by_path.get(edge.target_path or "", frozenset())
+            )
             if not matching_imports:
                 continue
-            module = modules_by_path.get(edge.source_path)
+            module = index.modules_by_path.get(edge.source_path)
             if module is None:
                 continue
             for call in module.test_calls:
-                if call.is_shadowed:
-                    continue
-                if edge.source_scope is not None and edge.source_scope != call.scope:
+                if call.is_shadowed or not _import_visible_in(edge, call.scope):
                     continue
                 imported_name = matching_imports.get(call.called_name)
                 if imported_name is None:
                     continue
-                key = (edge.source_path, edge.target_path, imported_name)
-                sides = grouped.setdefault(
-                    key,
-                    {
-                        "base": {"imports": set(), "calls": set()},
-                        "head": {"imports": set(), "calls": set()},
-                    },
-                )
-                sides[side]["imports"].add(edge.source_line)
-                sides[side]["calls"].add(call.line)
+                key = (edge.source_path, edge.target_path or "", imported_name)
+                imports, calls = grouped.setdefault(key, _new_sides(1))[side][0]
+                imports.add(edge.source_line)
+                calls.add(call.line)
 
     return tuple(
         TestCallImpactCandidate(
             test_path=test_path,
             changed_module_path=changed_path,
             changed_symbol=symbol_name,
-            base_import_lines=tuple(sorted(sides["base"]["imports"])),
-            head_import_lines=tuple(sorted(sides["head"]["imports"])),
-            base_call_lines=tuple(sorted(sides["base"]["calls"])),
-            head_call_lines=tuple(sorted(sides["head"]["calls"])),
+            base_import_lines=_lines(sides["base"][0][0]),
+            head_import_lines=_lines(sides["head"][0][0]),
+            base_call_lines=_lines(sides["base"][0][1]),
+            head_call_lines=_lines(sides["head"][0][1]),
         )
         for (test_path, changed_path, symbol_name), sides in sorted(grouped.items())
     )
 
 
-def _one_hop_test_call_paths(
-    graph: CodeGraph,
-    side: RevisionSide,
-    changed_by_path: dict[str, set[str]],
-) -> dict[tuple[str, str, str, str, str], dict[RevisionSide, dict[str, set[int]]]]:
-    """Find test → imported function → imported changed function paths."""
-    modules_by_path = {module.path: module for module in graph.modules}
-    imports_by_source: dict[str, list[ImportEdge]] = {}
-    for edge in graph.import_edges:
-        if edge.resolution_status == "resolved" and edge.target_path is not None:
-            imports_by_source.setdefault(edge.source_path, []).append(edge)
+# --- Test call paths through imported intermediate functions -----------------
+#
+# A path is: test function --call--> imported top-level function (intermediate
+# 1) --call--> ... --call--> imported changed top-level declaration. Every hop
+# needs a resolved import edge visible in the calling scope plus an unshadowed
+# simple-name call. Intermediates must be functions in non-test modules. Each
+# hop contributes an (import line, call line) evidence slot.
 
-    grouped: dict[
-        tuple[str, str, str, str, str], dict[RevisionSide, dict[str, set[int]]]
-    ] = {}
-    for test_module in graph.modules:
-        if not _is_test_module(test_module.path):
-            continue
-        for test_call in test_module.test_calls:
-            if test_call.is_shadowed:
+_Hop = tuple[int, int]  # (import line, call line)
+
+
+def _function_target(
+    index: _SideIndex, edge: ImportEdge, called_name: str
+) -> tuple[ModuleNode, str] | None:
+    module = index.modules_by_path.get(edge.target_path or "")
+    if module is None or _is_test_module(module.path):
+        return None
+    symbol = _bound_names(edge).get(called_name)
+    if symbol is None or not any(
+        item.kind == "function" and item.qualified_name == symbol
+        for item in module.symbols
+    ):
+        return None
+    return module, symbol
+
+
+def _outgoing_calls(index: _SideIndex, module: ModuleNode, symbol: str):
+    """Imported-name calls inside ``symbol`` with the import edges that bind them."""
+    for call in index.calls_in_scope.get((module.path, symbol), ()):
+        for edge in index.resolved_imports.get(module.path, ()):
+            if edge.target_path == module.path or not _import_visible_in(edge, call.scope):
                 continue
-            for test_import in imports_by_source.get(test_module.path, []):
-                if (
-                    _is_test_module(test_import.target_path or "")
-                    or (test_import.source_scope is not None
-                        and test_import.source_scope != test_call.scope)
-                ):
-                    continue
-                intermediate = modules_by_path.get(test_import.target_path or "")
-                if intermediate is None:
-                    continue
-                imported_intermediate = {
-                    alias or name: name for name, alias in test_import.imported_names
-                }.get(test_call.called_name)
-                if imported_intermediate is None:
-                    continue
-                if not any(
-                    symbol.kind == "function"
-                    and symbol.qualified_name == imported_intermediate
-                    for symbol in intermediate.symbols
-                ):
-                    continue
+            yield call, edge
 
-                for helper_call in intermediate.imported_calls:
-                    if helper_call.is_shadowed:
-                        continue
-                    if helper_call.scope != imported_intermediate:
-                        continue
-                    for changed_import in imports_by_source.get(intermediate.path, []):
-                        if (
-                            changed_import.target_path is None
-                            or changed_import.target_path == intermediate.path
-                            or (changed_import.source_scope is not None
-                                and changed_import.source_scope != helper_call.scope)
-                        ):
-                            continue
-                        changed_names = changed_by_path.get(
-                            changed_import.target_path, set()
-                        )
-                        matching_changed_name = {
-                            alias or name: name
-                            for name, alias in changed_import.imported_names
-                            if name in changed_names
-                        }.get(helper_call.called_name)
-                        if matching_changed_name is None:
-                            continue
 
+def _chains_from(
+    index: _SideIndex,
+    changed_by_path: dict[str, frozenset[str]],
+    module: ModuleNode,
+    symbol: str,
+    remaining_intermediates: int,
+):
+    """Yield (hops, later intermediates, changed path, changed symbol) from a function."""
+    for call, edge in _outgoing_calls(index, module, symbol):
+        hop: _Hop = (edge.source_line, call.line)
+        if remaining_intermediates == 0:
+            changed = _bound_names(
+                edge, changed_by_path.get(edge.target_path or "", frozenset())
+            ).get(call.called_name)
+            if changed is not None:
+                yield (hop,), (), edge.target_path or "", changed
+            continue
+        target = _function_target(index, edge, call.called_name)
+        if target is None:
+            continue
+        next_module, next_symbol = target
+        for hops, nodes, changed_path, changed in _chains_from(
+            index, changed_by_path, next_module, next_symbol, remaining_intermediates - 1
+        ):
+            yield (hop, *hops), ((next_module.path, next_symbol), *nodes), changed_path, changed
+
+
+def _grouped_test_call_paths(
+    indexes: dict[RevisionSide, _SideIndex],
+    changed_by_path: dict[str, frozenset[str]],
+    intermediates: int,
+) -> dict[tuple[str, ...], dict[RevisionSide, list[tuple[set[int], set[int]]]]]:
+    """Group exactly-``intermediates``-deep paths with per-hop line evidence."""
+    grouped: dict[tuple[str, ...], dict[RevisionSide, list[tuple[set[int], set[int]]]]] = {}
+    for side, index in indexes.items():
+        for test_module in index.modules:
+            if not _is_test_module(test_module.path):
+                continue
+            for test_call in test_module.test_calls:
+                if test_call.is_shadowed:
+                    continue
+                for test_import in index.resolved_imports.get(test_module.path, ()):
+                    if not _import_visible_in(test_import, test_call.scope):
+                        continue
+                    first = _function_target(index, test_import, test_call.called_name)
+                    if first is None:
+                        continue
+                    first_module, first_symbol = first
+                    for hops, nodes, changed_path, changed in _chains_from(
+                        index, changed_by_path, first_module, first_symbol, intermediates - 1
+                    ):
+                        path_nodes = ((first_module.path, first_symbol), *nodes)
                         key = (
                             test_module.path,
-                            intermediate.path,
-                            imported_intermediate,
-                            changed_import.target_path,
-                            matching_changed_name,
+                            *(part for node in path_nodes for part in node),
+                            changed_path,
+                            changed,
                         )
-                        evidence = grouped.setdefault(
-                            key,
-                            {
-                                "base": {
-                                    "test_imports": set(),
-                                    "test_calls": set(),
-                                    "intermediate_imports": set(),
-                                    "intermediate_calls": set(),
-                                },
-                                "head": {
-                                    "test_imports": set(),
-                                    "test_calls": set(),
-                                    "intermediate_imports": set(),
-                                    "intermediate_calls": set(),
-                                },
-                            },
-                        )
-                        evidence[side]["test_imports"].add(test_import.source_line)
-                        evidence[side]["test_calls"].add(test_call.line)
-                        evidence[side]["intermediate_imports"].add(
-                            changed_import.source_line
-                        )
-                        evidence[side]["intermediate_calls"].add(helper_call.line)
+                        slots = grouped.setdefault(key, _new_sides(intermediates + 1))[side]
+                        for (imports, calls), (import_line, call_line) in zip(
+                            slots,
+                            ((test_import.source_line, test_call.line), *hops),
+                            strict=True,
+                        ):
+                            imports.add(import_line)
+                            calls.add(call_line)
     return grouped
 
 
 def _test_call_path_candidates(
-    base: CodeGraph,
-    head: CodeGraph,
-    changed_symbols: tuple[SymbolChange, ...],
+    indexes: dict[RevisionSide, _SideIndex],
+    changed_by_path: dict[str, frozenset[str]],
 ) -> tuple[OneHopTestCallPathCandidate, ...]:
-    changed_by_path: dict[str, set[str]] = {}
-    for symbol in changed_symbols:
-        if "." not in symbol.qualified_name:
-            changed_by_path.setdefault(symbol.path, set()).add(symbol.qualified_name)
-
-    grouped = _one_hop_test_call_paths(base, "base", changed_by_path)
-    for key, sides in _one_hop_test_call_paths(head, "head", changed_by_path).items():
-        target = grouped.setdefault(
-            key,
-            {
-                "base": {
-                    "test_imports": set(), "test_calls": set(),
-                    "intermediate_imports": set(), "intermediate_calls": set(),
-                },
-                "head": {
-                    "test_imports": set(), "test_calls": set(),
-                    "intermediate_imports": set(), "intermediate_calls": set(),
-                },
-            },
-        )
-        for evidence_type, lines in sides["head"].items():
-            target["head"][evidence_type].update(lines)
-
+    grouped = _grouped_test_call_paths(indexes, changed_by_path, intermediates=1)
     return tuple(
         OneHopTestCallPathCandidate(
             test_path=test_path,
@@ -645,144 +657,50 @@ def _test_call_path_candidates(
             intermediate_symbol=intermediate_symbol,
             changed_module_path=changed_path,
             changed_symbol=changed_symbol,
-            base_test_import_lines=tuple(sorted(sides["base"]["test_imports"])),
-            head_test_import_lines=tuple(sorted(sides["head"]["test_imports"])),
-            base_test_call_lines=tuple(sorted(sides["base"]["test_calls"])),
-            head_test_call_lines=tuple(sorted(sides["head"]["test_calls"])),
-            base_intermediate_import_lines=tuple(
-                sorted(sides["base"]["intermediate_imports"])
-            ),
-            head_intermediate_import_lines=tuple(
-                sorted(sides["head"]["intermediate_imports"])
-            ),
-            base_intermediate_call_lines=tuple(
-                sorted(sides["base"]["intermediate_calls"])
-            ),
-            head_intermediate_call_lines=tuple(
-                sorted(sides["head"]["intermediate_calls"])
-            ),
+            base_test_import_lines=_lines(sides["base"][0][0]),
+            head_test_import_lines=_lines(sides["head"][0][0]),
+            base_test_call_lines=_lines(sides["base"][0][1]),
+            head_test_call_lines=_lines(sides["head"][0][1]),
+            base_intermediate_import_lines=_lines(sides["base"][1][0]),
+            head_intermediate_import_lines=_lines(sides["head"][1][0]),
+            base_intermediate_call_lines=_lines(sides["base"][1][1]),
+            head_intermediate_call_lines=_lines(sides["head"][1][1]),
         )
-        for (test_path, intermediate_path, intermediate_symbol, changed_path, changed_symbol), sides
-        in sorted(grouped.items())
+        for (
+            test_path, intermediate_path, intermediate_symbol, changed_path, changed_symbol
+        ), sides in sorted(grouped.items())
     )
 
 
-def _two_hop_test_call_paths(
-    graph: CodeGraph,
-    side: RevisionSide,
-    changed_by_path: dict[str, set[str]],
-) -> dict[tuple[str, str, str, str, str, str, str], dict[RevisionSide, dict[str, set[int]]]]:
-    """Find test → function → function → changed function paths."""
-    modules_by_path = {module.path: module for module in graph.modules}
-    imports_by_source: dict[str, list[ImportEdge]] = {}
-    for edge in graph.import_edges:
-        if edge.resolution_status == "resolved" and edge.target_path is not None:
-            imports_by_source.setdefault(edge.source_path, []).append(edge)
-
-    grouped: dict[tuple[str, str, str, str, str, str, str], dict[RevisionSide, dict[str, set[int]]]] = {}
-    evidence_names = ("test_imports", "test_calls", "first_imports", "first_calls", "second_imports", "second_calls")
-    for test_module in graph.modules:
-        if not _is_test_module(test_module.path):
-            continue
-        for test_call in test_module.test_calls:
-            if test_call.is_shadowed:
-                continue
-            for test_import in imports_by_source.get(test_module.path, []):
-                if (_is_test_module(test_import.target_path or "") or
-                    (test_import.source_scope is not None and test_import.source_scope != test_call.scope)):
-                    continue
-                first_module = modules_by_path.get(test_import.target_path or "")
-                if first_module is None:
-                    continue
-                first_symbol = {alias or name: name for name, alias in test_import.imported_names}.get(test_call.called_name)
-                if first_symbol is None or not any(
-                    symbol.kind == "function" and symbol.qualified_name == first_symbol
-                    for symbol in first_module.symbols
-                ):
-                    continue
-                for first_call in first_module.imported_calls:
-                    if first_call.is_shadowed or first_call.scope != first_symbol:
-                        continue
-                    for first_import in imports_by_source.get(first_module.path, []):
-                        if (first_import.target_path is None or first_import.target_path == first_module.path or
-                            (first_import.source_scope is not None and first_import.source_scope != first_call.scope)):
-                            continue
-                        second_module = modules_by_path.get(first_import.target_path)
-                        if second_module is None or _is_test_module(second_module.path):
-                            continue
-                        second_symbol = {alias or name: name for name, alias in first_import.imported_names}.get(first_call.called_name)
-                        if second_symbol is None or not any(
-                            symbol.kind == "function" and symbol.qualified_name == second_symbol
-                            for symbol in second_module.symbols
-                        ):
-                            continue
-                        for second_call in second_module.imported_calls:
-                            if second_call.is_shadowed or second_call.scope != second_symbol:
-                                continue
-                            for second_import in imports_by_source.get(second_module.path, []):
-                                if (second_import.target_path is None or second_import.target_path == second_module.path or
-                                    (second_import.source_scope is not None and second_import.source_scope != second_call.scope)):
-                                    continue
-                                changed_names = changed_by_path.get(second_import.target_path, set())
-                                changed_symbol = {
-                                    alias or name: name for name, alias in second_import.imported_names
-                                    if name in changed_names
-                                }.get(second_call.called_name)
-                                if changed_symbol is None:
-                                    continue
-                                key = (test_module.path, first_module.path, first_symbol,
-                                       second_module.path, second_symbol, second_import.target_path, changed_symbol)
-                                sides = grouped.setdefault(key, {
-                                    "base": {name: set() for name in evidence_names},
-                                    "head": {name: set() for name in evidence_names},
-                                })[side]
-                                sides["test_imports"].add(test_import.source_line)
-                                sides["test_calls"].add(test_call.line)
-                                sides["first_imports"].add(first_import.source_line)
-                                sides["first_calls"].add(first_call.line)
-                                sides["second_imports"].add(second_import.source_line)
-                                sides["second_calls"].add(second_call.line)
-    return grouped
-
-
 def _two_hop_test_call_path_candidates(
-    base: CodeGraph,
-    head: CodeGraph,
-    changed_symbols: tuple[SymbolChange, ...],
+    indexes: dict[RevisionSide, _SideIndex],
+    changed_by_path: dict[str, frozenset[str]],
 ) -> tuple[TwoHopTestCallPathCandidate, ...]:
-    changed_by_path: dict[str, set[str]] = {}
-    for symbol in changed_symbols:
-        if "." not in symbol.qualified_name:
-            changed_by_path.setdefault(symbol.path, set()).add(symbol.qualified_name)
-    grouped = _two_hop_test_call_paths(base, "base", changed_by_path)
-    evidence_names = ("test_imports", "test_calls", "first_imports", "first_calls", "second_imports", "second_calls")
-    for key, sides in _two_hop_test_call_paths(head, "head", changed_by_path).items():
-        target = grouped.setdefault(key, {
-            "base": {name: set() for name in evidence_names},
-            "head": {name: set() for name in evidence_names},
-        })
-        for evidence_type, lines in sides["head"].items():
-            target["head"][evidence_type].update(lines)
-    result = []
-    for key, sides in sorted(grouped.items()):
-        result.append(TwoHopTestCallPathCandidate(
-            test_path=key[0], first_intermediate_module_path=key[1], first_intermediate_symbol=key[2],
-            second_intermediate_module_path=key[3], second_intermediate_symbol=key[4],
-            changed_module_path=key[5], changed_symbol=key[6],
-            base_test_import_lines=tuple(sorted(sides["base"]["test_imports"])),
-            head_test_import_lines=tuple(sorted(sides["head"]["test_imports"])),
-            base_test_call_lines=tuple(sorted(sides["base"]["test_calls"])),
-            head_test_call_lines=tuple(sorted(sides["head"]["test_calls"])),
-            base_first_intermediate_import_lines=tuple(sorted(sides["base"]["first_imports"])),
-            head_first_intermediate_import_lines=tuple(sorted(sides["head"]["first_imports"])),
-            base_first_intermediate_call_lines=tuple(sorted(sides["base"]["first_calls"])),
-            head_first_intermediate_call_lines=tuple(sorted(sides["head"]["first_calls"])),
-            base_second_intermediate_import_lines=tuple(sorted(sides["base"]["second_imports"])),
-            head_second_intermediate_import_lines=tuple(sorted(sides["head"]["second_imports"])),
-            base_second_intermediate_call_lines=tuple(sorted(sides["base"]["second_calls"])),
-            head_second_intermediate_call_lines=tuple(sorted(sides["head"]["second_calls"])),
-        ))
-    return tuple(result)
+    grouped = _grouped_test_call_paths(indexes, changed_by_path, intermediates=2)
+    return tuple(
+        TwoHopTestCallPathCandidate(
+            test_path=key[0],
+            first_intermediate_module_path=key[1],
+            first_intermediate_symbol=key[2],
+            second_intermediate_module_path=key[3],
+            second_intermediate_symbol=key[4],
+            changed_module_path=key[5],
+            changed_symbol=key[6],
+            base_test_import_lines=_lines(sides["base"][0][0]),
+            head_test_import_lines=_lines(sides["head"][0][0]),
+            base_test_call_lines=_lines(sides["base"][0][1]),
+            head_test_call_lines=_lines(sides["head"][0][1]),
+            base_first_intermediate_import_lines=_lines(sides["base"][1][0]),
+            head_first_intermediate_import_lines=_lines(sides["head"][1][0]),
+            base_first_intermediate_call_lines=_lines(sides["base"][1][1]),
+            head_first_intermediate_call_lines=_lines(sides["head"][1][1]),
+            base_second_intermediate_import_lines=_lines(sides["base"][2][0]),
+            head_second_intermediate_import_lines=_lines(sides["head"][2][0]),
+            base_second_intermediate_call_lines=_lines(sides["base"][2][1]),
+            head_second_intermediate_call_lines=_lines(sides["head"][2][1]),
+        )
+        for key, sides in sorted(grouped.items())
+    )
 
 
 def _api_impact_candidates(
@@ -907,6 +825,11 @@ def compare_graphs(base: CodeGraph, head: CodeGraph) -> ChangeImpactReport:
         )
     )
     symbol_changes = _symbol_changes(base, head)
+    changed_by_path = _changed_top_level_by_path(symbol_changes)
+    indexes: dict[RevisionSide, _SideIndex] = {
+        "base": _side_index(base),
+        "head": _side_index(head),
+    }
     return ChangeImpactReport(
         repository_id=base.repository_id,
         base_commit_sha=base.commit_sha,
@@ -916,13 +839,11 @@ def compare_graphs(base: CodeGraph, head: CodeGraph) -> ChangeImpactReport:
         changed_symbols=symbol_changes,
         import_impacts=tuple(impacts),
         test_candidates=_test_candidates(impacts),
-        symbol_test_candidates=_symbol_test_candidates(base, head, symbol_changes),
-        test_call_candidates=_test_call_candidates(base, head, symbol_changes),
-        test_call_path_candidates=_test_call_path_candidates(
-            base, head, symbol_changes
-        ),
+        symbol_test_candidates=_symbol_test_candidates(indexes, changed_by_path),
+        test_call_candidates=_test_call_candidates(indexes, changed_by_path),
+        test_call_path_candidates=_test_call_path_candidates(indexes, changed_by_path),
         test_call_two_hop_candidates=_two_hop_test_call_path_candidates(
-            base, head, symbol_changes
+            indexes, changed_by_path
         ),
         api_candidates=_api_impact_candidates(base, head, symbol_changes),
         documentation_candidates=_documentation_impact_candidates(

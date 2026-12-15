@@ -171,7 +171,8 @@ There are currently no project-provided cleanup scripts. Stop the local API befo
 - BM25 is an in-memory baseline on a small synthetic fixture. There is no dense or hybrid retrieval, reranking, or configured LLM provider. Citation validation checks source IDs, not semantic support for each claim.
 - RootCause matching is lexical and temporal. Vendor ingestion, persisted incident history, and causal analysis are not implemented.
 - Graph comparison and analysis are synchronous. Large graph payloads are deserialized before response lists are clipped.
-- `.gitignore` rules are not interpreted. Filename-based exclusions do not detect secrets in ordinary source files. Checkout verification can reject bytes changed by Git checkout filters.
+- Revision snapshots read only allowlisted files listed in the commit tree, so ignored and untracked working-tree files are not analyzed. Filename-based exclusions do not detect secrets in ordinary source files. Checkout verification can reject bytes changed by Git checkout filters.
+- Python files nested too deeply for the parser's recursion limit are reported as diagnostics and contribute no symbols.
 
 See the [roadmap](docs/roadmap.md) for proposed work and milestone history. Proposals are not implemented features.
 

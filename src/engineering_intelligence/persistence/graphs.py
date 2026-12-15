@@ -31,15 +31,23 @@ from engineering_intelligence.persistence.models import (
 
 
 MAX_GRAPH_JSON_BYTES = 32_000_000
+# Version 1 is the current artifact shape. Artifacts written before versioning
+# have no field and are decoded with the same optional-field defaults.
+GRAPH_SCHEMA_VERSION = 1
 
 
 class GraphPersistenceLimitExceeded(ValueError):
     """Serialized graph metadata is too large to persist safely."""
 
 
+class UnsupportedGraphSchema(ValueError):
+    """A stored graph artifact uses a schema version this code cannot read."""
+
+
 def _encode_graph(graph: CodeGraph) -> dict:
     payload = asdict(graph)
     payload["repository_id"] = str(graph.repository_id)
+    payload["schema_version"] = GRAPH_SCHEMA_VERSION
     encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
     if len(encoded.encode("utf-8")) > MAX_GRAPH_JSON_BYTES:
         raise GraphPersistenceLimitExceeded(
@@ -52,6 +60,11 @@ def _encode_graph(graph: CodeGraph) -> dict:
 
 def _decode_graph(row: GraphIndexRow) -> CodeGraph:
     payload = row.graph_data
+    version = payload.get("schema_version", 0)
+    if not isinstance(version, int) or not 0 <= version <= GRAPH_SCHEMA_VERSION:
+        raise UnsupportedGraphSchema(
+            f"graph artifact schema version {version!r} is not supported"
+        )
     modules = tuple(
         ModuleNode(
             **{
