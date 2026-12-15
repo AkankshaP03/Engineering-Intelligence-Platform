@@ -215,8 +215,20 @@ def build_import_graph(
         for module in parsed_snapshot.modules
     )
     module_paths: dict[str, list[str]] = {}
+    # "src layout": when src/ is a plain directory (no src/__init__.py), code
+    # under it is imported without the "src." prefix. Register that import name
+    # too; the path-derived name keeps resolving, and collisions stay ambiguous.
+    src_is_layout_root = not any(module.path == "src/__init__.py" for module in modules)
     for module in modules:
-        module_paths.setdefault(module.module_name, []).append(module.path)
+        names = {module.module_name}
+        if (
+            src_is_layout_root
+            and module.path.startswith("src/")
+            and module.module_name.startswith("src.")
+        ):
+            names.add(module.module_name.removeprefix("src."))
+        for name in sorted(names):
+            module_paths.setdefault(name, []).append(module.path)
     for paths in module_paths.values():
         paths.sort()
 

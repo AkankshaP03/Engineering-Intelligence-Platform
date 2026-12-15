@@ -139,6 +139,26 @@ class RevisionBoundGraphTests(unittest.TestCase):
         with self.assertRaises(RevisionCheckoutMismatch):
             snapshot_git_revision(root, repository, revision)
 
+    def test_resolves_imports_in_src_layout_without_src_package(self):
+        root, repository, revision = self._repository(
+            {
+                "src/pkg/__init__.py": "",
+                "src/pkg/models.py": "def build():\n    return 1\n",
+                "tests/test_models.py": "from pkg.models import build\nimport pkg\n",
+            }
+        )
+
+        graph = build_import_graph(
+            repository, revision, parse_snapshot(snapshot_git_revision(root, repository, revision))
+        )
+
+        targets = {
+            (edge.requested_module, edge.target_path, edge.resolution_status)
+            for edge in graph.import_edges
+        }
+        self.assertIn(("pkg.models", "src/pkg/models.py", "resolved"), targets)
+        self.assertIn(("pkg", "src/pkg/__init__.py", "resolved"), targets)
+
     def test_rejects_revision_from_a_different_logical_repository(self):
         root, repository, revision = self._repository({"app.py": "value = 1\n"})
         other_repository = Repository.create("other")

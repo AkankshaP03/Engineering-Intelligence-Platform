@@ -9,7 +9,7 @@ import hashlib
 import os
 from pathlib import Path, PurePosixPath
 import stat
-from typing import Iterable
+from typing import Iterable, Mapping
 from uuid import UUID
 
 
@@ -173,6 +173,29 @@ def _resolve_root(root: str | os.PathLike[str]) -> Path:
     return resolved_root
 
 
+def snapshot_from_contents(contents: Mapping[str, bytes]) -> RepositorySnapshot:
+    """Build a sorted, digested snapshot from already-bounded path/byte pairs.
+
+    Callers own path validation and resource limits; this function only gives
+    every snapshot source (working tree or Git object store) the same file
+    records and whole-snapshot digest.
+    """
+    files = tuple(
+        FileSnapshot(
+            path=path,
+            size_bytes=len(content),
+            sha256=hashlib.sha256(content).hexdigest(),
+            content=content,
+        )
+        for path, content in sorted(contents.items())
+    )
+    return RepositorySnapshot(
+        files=files,
+        sha256=_snapshot_digest(files),
+        total_bytes=sum(item.size_bytes for item in files),
+    )
+
+
 def snapshot_paths(
     root: str | os.PathLike[str],
     relative_paths: Iterable[str],
@@ -188,7 +211,7 @@ def snapshot_paths(
     ``root``; a missing path raises ``IngestionError``.
     """
     resolved_root = _resolve_root(root)
-    files: list[FileSnapshot] = []
+    contents: dict[str, bytes] = {}
     total_bytes = 0
     for relative_path in sorted(set(relative_paths)):
         pure_path = PurePosixPath(relative_path)
@@ -215,7 +238,7 @@ def snapshot_paths(
             raise UnsafeRepositoryEntry(
                 f"repository entry is not a regular file: {pure_path.name!r}"
             )
-        if len(files) >= limits.max_files:
+        if len(contents) >= limits.max_files:
             raise IngestionLimitExceeded(f"snapshot exceeds the {limits.max_files}-file limit")
         if file_stat.st_size > limits.max_file_bytes:
             raise IngestionLimitExceeded(
@@ -228,21 +251,9 @@ def snapshot_paths(
             raise IngestionLimitExceeded(
                 f"snapshot exceeds the {limits.max_total_bytes}-byte total limit"
             )
-        files.append(
-            FileSnapshot(
-                path=relative_path,
-                size_bytes=len(content),
-                sha256=hashlib.sha256(content).hexdigest(),
-                content=content,
-            )
-        )
+        contents[relative_path] = content
 
-    frozen_files = tuple(files)
-    return RepositorySnapshot(
-        files=frozen_files,
-        sha256=_snapshot_digest(frozen_files),
-        total_bytes=total_bytes,
-    )
+    return snapshot_from_contents(contents)
 
 
 def snapshot_repository(

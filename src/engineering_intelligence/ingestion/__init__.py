@@ -13,6 +13,7 @@ from engineering_intelligence.ingestion.snapshot import (
 from engineering_intelligence.ingestion.revision import (
     GitOperationError,
     RevisionCheckoutMismatch,
+    snapshot_git_commit,
     snapshot_git_revision,
 )
 
@@ -27,5 +28,6 @@ __all__ = [
     "RevisionCheckoutMismatch",
     "snapshot_paths",
     "snapshot_repository",
+    "snapshot_git_commit",
     "snapshot_git_revision",
 ]

@@ -1,189 +1,265 @@
 # Engineering Intelligence Platform
 
-## About the project
+[![CI](https://github.com/AkankshaP03/Engineering-Intelligence-Platform/actions/workflows/ci.yml/badge.svg)](https://github.com/AkankshaP03/Engineering-Intelligence-Platform/actions/workflows/ci.yml)
+![Python 3.14](https://img.shields.io/badge/python-3.14-blue)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
 
-Engineering Intelligence Platform is an incremental portfolio project for a unified engineering intelligence product. It connects repository structure, proposed code changes, and operational events through shared repository and Git revision identity, evidence, and provenance.
+**Evidence-grounded code intelligence for pull request review.** Point it at a GitHub pull request. It reads both revisions without running any code, traces which tests, API routes, and documents the change can reach, and writes a review checklist in which every item cites a file and line.
 
-The current implementation is a local, modular Python application. Its primary integrated slice is ChangeGuard: it compares two registered revisions and returns bounded, evidence-linked change and impact candidates. The project is still under active development; current evaluation fixtures are small and synthetic.
+```sh
+python -m engineering_intelligence.changeguard review psf/requests 7502
+```
 
-## Features
+```text
+wrote tests/local/changeguard-test/psf-requests-pr-7502.md (2 review test cases)
+```
 
-| Workflow | What it does | Current implementation |
-| --- | --- | --- |
-| **RepoGraph** | Builds revision-aware code structure and relationships to support code understanding. | Authenticated local analysis for Python repositories, persisted graph metadata, an in-memory BM25 baseline, and a bounded Q&A context builder. No model provider is configured. |
-| **ChangeGuard** | Compares base and head revisions and highlights files and code areas that may need review. | Local comparison of persisted graphs with file changes, Python symbol and import evidence, static test-call candidates, literal route candidates, and explicit documentation-reference candidates. |
-| **RootCause** | Organizes operational evidence around incidents and repository revisions. | Source-neutral event timelines and a lexical investigation baseline. No vendor integrations or causal analysis. |
+| ID | Area | Target | Strongest evidence | Suggested check | Status |
+|---|---|---|---|---|---|
+| CG-001 | Test | `tests/test_requests.py` | test imports changed module | Run `pytest tests/test_requests.py` and confirm assertions cover the changed behavior | Not run |
+| CG-002 | Gap | `src/requests/models.py::RequestEncodingMixin` | no static test evidence | Identify or add a test that exercises `RequestEncodingMixin` (modified) | Not run |
 
-Other implemented foundation features include repository/revision records, bearer authentication and owner-scoped reads, bounded local snapshots, Git revision verification, relational persistence, and Alembic migrations.
+[Full generated document →](tests/local/changeguard-test/psf-requests-pr-7502.md)
 
-ChangeGuard is a local revision comparison today. It does not fetch GitHub pull requests, publish review comments, or approve changes. See [Known limitations](#known-limitations) for the scope of each evidence signal.
+---
 
-## Architecture
+## Contents
 
-The application is a modular monolith. RepoGraph provides revision-bound code evidence; ChangeGuard compares evidence from two revisions; RootCause uses shared repository and revision identity for incident investigation.
+- [Why](#why)
+- [Capabilities](#capabilities)
+- [Quickstart](#quickstart)
+- [How it works](#how-it-works)
+- [Evidence model](#evidence-model)
+- [Architecture](#architecture)
+- [Security model](#security-model)
+- [Evaluation](#evaluation)
+- [Local API service](#local-api-service)
+- [Configuration](#configuration)
+- [Development](#development)
+- [Limitations and roadmap](#limitations-and-roadmap)
+- [Documentation](#documentation)
+
+## Why
+
+Code review and incident response both start with the same question: *what does this change touch, and how do we know?* LLM-only tools answer fluently but without verifiable grounds. This platform builds the grounds first:
+
+- a **revision-bound code graph** (modules, declarations, imports, calls, routes, doc references), with every fact tied to a commit, path, and line;
+- **deterministic impact analysis** over that graph;
+- an **optional generated summary** that may only cite that evidence. Its citations are checked mechanically.
+
+The design rule throughout: **evidence before generation, and generation never replaces evidence.**
+
+## Capabilities
+
+| Workflow | What it does | Status |
+|---|---|---|
+| **ChangeGuard** | Reviews a GitHub PR read-only: file and declaration changes; tests linked by direct calls, call paths through up to two functions, and imports; changed API route handlers; documents that reference changed code; changed code with no test link. Outputs a numbered review test-case document and an optional reviewer summary. | CLI + authenticated API |
+| **RepoGraph** | Builds and persists a graph per revision: Python AST facts, resolved imports, call sites, literal routes, Markdown/RST code references, and a manifest of file hashes. Includes a BM25 retrieval baseline and a citation-checked Q&A context builder. | API (graph indexing) + library |
+| **RootCause** | Correlates incidents with deployments, CI, logs, and commits by repository and revision; ranks similar past incidents and deployment leads, with explicit "not causal" labeling. | Library |
+
+All three workflows share one repository and revision identity, one ingestion path, and one evidence model. See [ADR 0002](docs/adr/0002-one-platform-three-workflows.md).
+
+## Quickstart
+
+Requires **Python 3.14** and **Git**.
+
+```sh
+git clone https://github.com/AkankshaP03/Engineering-Intelligence-Platform.git
+cd Engineering-Intelligence-Platform
+python3.14 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+export PYTHONPATH=src
+```
+
+**Review a public pull request** (no credentials needed with the offline summary):
+
+```sh
+.venv/bin/python -m engineering_intelligence.changeguard review psf/requests 7502 --summary offline
+```
+
+**With a Claude-written reviewer summary** (the default provider):
+
+```sh
+export ANTHROPIC_API_KEY=...        # or an `ant auth login` profile
+.venv/bin/python -m engineering_intelligence.changeguard review psf/requests 7502
+```
+
+| Option | Default | Purpose |
+|---|---|---|
+| `--summary {claude,offline,none}` | `claude` | Reviewer summary provider |
+| `--model` | `claude-opus-5-5` | Claude model for the summary |
+| `--output-dir` | `tests/local/changeguard-test` | Where review documents are written |
+| `--cache-dir` | `~/.cache/engineering-intelligence/git` | Bare Git cache for fetched commits |
+| `--stdout` | off | Print the document instead of writing it |
+
+For private repositories, export a read-only `GITHUB_TOKEN` (Contents: read, Pull requests: read).
+
+## How it works
 
 ```mermaid
 flowchart LR
-    Repo[Trusted local Git checkout] --> Snap[Bounded snapshot and commit verification]
-    Snap --> Parse[Python AST and documentation parsing]
-    Parse --> Graph[Revision-scoped graph metadata]
-    Graph --> Store[(SQLite default; PostgreSQL optional)]
-    Store --> CG[ChangeGuard compares base and head graphs]
-    CG --> Report[Bounded report with separate evidence signals]
-    API[FastAPI local API] --> Auth[Bearer authentication and owner checks]
-    Auth --> Store
-    Snap --> BM25[In-memory BM25 and Q&A context]
-    Events[Normalized incident events] --> RC[RootCause timeline and investigation baseline]
+    PR[GitHub PR metadata<br/>read-only REST] --> Fetch[Fetch base and refs/pull/N/head<br/>into a bare Git cache]
+    Fetch --> MB[Merge base]
+    MB --> Snap[Snapshot from Git object store<br/>bounded, blob-hash verified]
+    Snap --> Parse[Python AST + Markdown/RST parsing]
+    Parse --> Graph[Revision-bound code graph]
+    Graph --> Compare[compare_graphs<br/>base vs head]
+    Compare --> Cases[Numbered review test cases]
+    Cases --> Summary[Summary provider<br/>Claude or offline]
+    Cases --> Doc[Markdown test-case document]
+    Summary -->|cites case IDs only| Doc
 ```
 
-The API uses FastAPI and Pydantic. SQLAlchemy and Alembic manage persistence and schema changes. Graph artifacts store metadata and parsed facts, including file paths, sizes, and hashes; repository file bytes are not persisted. The [architecture overview](docs/architecture/overview.md) and [ADRs](docs/adr/) describe the design in more detail.
+1. **Read the PR, never write to it.** Metadata comes from the GitHub REST API. Commits are fetched by SHA and `refs/pull/<n>/head`, so forks work. If the head moves during analysis, the run fails instead of reporting on the wrong commit.
+2. **Compare against the merge base**, matching the diff GitHub shows.
+3. **Read revisions from the object store.** `git cat-file --batch` reads allowlisted blobs. Size limits are enforced from tree metadata before any content is read, and every blob is re-hashed. No checkout, filters, hooks, or repository code run.
+4. **Build a graph per revision**, then compare: file manifest deltas (including exact-content renames), AST-fingerprinted declaration changes (formatting-only edits are ignored), and the impact signals below.
+5. **Derive review test cases.** Each case is one action for a reviewer: run a test file, exercise a route, re-read a document, or cover an untested change.
+6. **Summarize (optional).** The provider receives metadata only, with no file contents, and must cite case IDs. Unknown IDs are stripped and reported in the document.
 
-## Prerequisites
+## Evidence model
 
-- Python **3.14.7**, as recorded in [`.python-version`](.python-version).
-- Git, for checking out and verifying repository revisions.
-- `curl`, for following the local ChangeGuard API workflow below.
-- SQLite for the default local database. PostgreSQL is optional and can be selected with `DATABASE_URL`.
-- A trusted local repository checkout for graph analysis. The graph-analysis API is configured with a checkout root on the server.
+Each signal is reported separately, so reviewers can weigh them and so each one can be evaluated on its own.
 
-Dependencies are pinned in [`requirements.txt`](requirements.txt). No model API key, vector database, or hosted service is required for the current implementation.
+| Signal | Rule | What it does **not** prove |
+|---|---|---|
+| Direct test call | A recognized test function calls an imported, changed top-level function | That the test asserts on the changed behavior |
+| One/two-hop call path | Test → imported function(s) → changed function, each hop by import plus simple-name call | Runtime reachability through dynamic dispatch |
+| Declaration import | A test imports a changed top-level class or function by name | That the import is used |
+| Module import | A test imports a module whose bytes changed | Any use of the changed code |
+| API route | A literal route decorator (`@router.get("/x")`) is attached to a changed handler | That the route is registered at runtime |
+| Documentation reference | A Markdown/RST code span names a changed declaration (qualified, or unambiguous short name) | That the prose is inaccurate |
+| Coverage gap | A changed top-level declaration has none of the test signals above | That no test covers it |
 
-## Local Setup
+Calls shadowed by local bindings (arguments, assignments) are excluded. Function-scoped imports are matched to their scope.
 
-Create an environment and install the pinned dependencies:
+## Architecture
 
-```sh
-python3.14 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-```
+A **modular monolith** ([ADR 0001](docs/adr/0001-modular-monolith.md)): one deployable Python application, with the shared evidence services kept separate from the domain workflows.
 
-The default database is `./engineering_intelligence.db`. To use PostgreSQL, set `DATABASE_URL` to a SQLAlchemy PostgreSQL URL before starting the application. Apply migrations:
+| Package | Responsibility |
+|---|---|
+| `domain` | Repository and immutable revision identity (full SHA-1/SHA-256 only) |
+| `ingestion` | Bounded snapshots from a verified checkout or the Git object store |
+| `parsing` | Python AST facts, doc code references, per-file diagnostics |
+| `graph` | Import resolution (incl. `src/` layouts) and base/head impact comparison |
+| `integrations` | Read-only GitHub metadata and commit fetching |
+| `changeguard` | Review test cases, Markdown documents, summary providers, CLI |
+| `persistence` | SQLAlchemy models, owner-scoped repositories/revisions/graph artifacts |
+| `api` | FastAPI service: bearer auth, repository authorization, graph and ChangeGuard endpoints |
+| `retrieval`, `qa` | BM25 baseline, bounded answer context, citation validation |
+| `rootcause` | Normalized events, incident timelines, investigation leads |
+| `evaluation` | Precision/recall/F1 and ranking metrics for labeled fixtures |
 
-```sh
-PYTHONPATH=src .venv/bin/alembic upgrade head
-```
+Key decisions are recorded as ADRs: [modular monolith](docs/adr/0001-modular-monolith.md), [one platform, three workflows](docs/adr/0002-one-platform-three-workflows.md), [JSON graph artifacts](docs/adr/0003-json-graph-artifact.md), [read-only GitHub review and summary providers](docs/adr/0004-read-only-github-review-and-summary-provider.md).
 
-Configure a high-entropy API token (at least 32 characters) and a principal UUID. The following generates both locally and creates the expected JSON mapping in the current shell:
+## Security model
+
+| Boundary | Control |
+|---|---|
+| Repository content | Treated as untrusted data and never executed. Allowlisted suffixes; symlinks and secret-like filenames skipped; per-file, total-byte, file-count, and entry limits. |
+| Git | Fixed argument lists with no shell; global/system config and `GIT_*` overrides stripped; fsmonitor disabled; bounded output and wall time; only `https://github.com` remotes. |
+| GitHub | Read-only. The token comes from the environment and reaches Git through `GIT_CONFIG_*` variables, never argv. PR text is sanitized and marked untrusted. |
+| Model provider | Explicitly selected. Receives metadata only (paths, names, lines, labels); instructed to treat inputs as data; output validated against a JSON schema; citations verified. |
+| API | Bearer tokens (hashed, compared in constant time), fails closed when unconfigured; owner scope enforced in routes and inside persistence; server-managed checkout paths only. Loopback-only by design. |
+| Database | Parameterized ORM access; foreign keys enforced on SQLite and PostgreSQL; graph artifacts store metadata, never source bytes; versioned artifact schema. |
+
+The API is a local service: keep it on `127.0.0.1`. Token rotation, OIDC, and authorization for future workers and caches are not implemented.
+
+## Evaluation
+
+Every signal is measured on labeled fixtures before it ships, and fixture results are kept as regression baselines.
+
+| Corpus | Signal | Precision | Recall |
+|---|---|---:|---:|
+| 3 repositories, 9 labeled tests | Direct test call | 1.00 | 0.50 |
+| | Two-hop call path | 1.00 | 0.25 |
+| | Direct + one-hop + two-hop (union) | 1.00 | 1.00 |
+| 5 labeled base/head pairs | API route candidates | 1.00 (3 TP, 0 FP) | 1.00 |
+| | Documentation candidates | 1.00 (3 TP, 0 FP) | 1.00 |
+
+These corpora are small and synthetic. They show each rule behaves as designed; they are **not** accuracy claims. Real-world validation is the next step. The first real run, on `psf/requests#7502`, already found a gap: `src/` layout packages did not resolve, so the PR's own test file was missed. The fix shipped with a regression test.
+
+Refactors of the impact engine are checked against a golden capture of every report the suite produces; outputs must be identical.
+
+## Local API service
+
+The FastAPI service persists graphs and serves ChangeGuard reports for registered repositories, with per-owner authorization.
 
 ```sh
 export EIP_API_TOKEN="$(python3.14 -c 'import secrets; print(secrets.token_urlsafe(48))')"
 export EIP_PRINCIPAL_ID="$(python3.14 -c 'import uuid; print(uuid.uuid4())')"
 export EIP_API_TOKENS="$(python3.14 -c 'import json, os; print(json.dumps({os.environ["EIP_API_TOKEN"]: os.environ["EIP_PRINCIPAL_ID"]}))')"
+export EIP_REPOSITORY_CHECKOUT_ROOT="$HOME/eip-checkouts" && mkdir -p "$EIP_REPOSITORY_CHECKOUT_ROOT"
+
+.venv/bin/alembic upgrade head
+.venv/bin/uvicorn engineering_intelligence.api.app:app --host 127.0.0.1 --port 8000
 ```
 
-Choose a trusted checkout root outside the project directory and create it:
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/repositories` | Register a repository owned by the caller |
+| `POST` | `/repositories/{id}/revisions` | Register a full commit SHA (idempotent) |
+| `POST` | `/repositories/{id}/revisions/{sha}/graph` | Verify the checkout at `<root>/<id>` and index its graph |
+| `GET` | `/repositories/{id}/revisions/{sha}/graph` | Graph summary from the stored artifact |
+| `POST` | `/repositories/{id}/change-impact?limit=100` | ChangeGuard report between two indexed revisions |
+
+Interactive documentation: `http://127.0.0.1:8000/docs`. Responses bound every evidence list (1–200 items), and report total counts plus a `truncated` flag.
+
+## Configuration
+
+| Variable | Used by | Purpose |
+|---|---|---|
+| `GITHUB_TOKEN` | CLI | Read-only token for private repositories (optional) |
+| `ANTHROPIC_API_KEY` | CLI | Claude summary provider (or an `ant auth login` profile) |
+| `EIP_SUMMARY_PROVIDER` | CLI | Default summary provider: `claude`, `offline`, `none` |
+| `EIP_CLAUDE_MODEL` | CLI | Claude model override |
+| `EIP_API_TOKENS` | API | JSON map of bearer token → principal UUID |
+| `EIP_REPOSITORY_CHECKOUT_ROOT` | API | Trusted directory of checkouts named by repository UUID |
+| `DATABASE_URL` | API | SQLAlchemy URL; SQLite by default, PostgreSQL supported |
+
+## Development
 
 ```sh
-export EIP_REPOSITORY_CHECKOUT_ROOT="$HOME/eip-checkouts"
-mkdir -p "$EIP_REPOSITORY_CHECKOUT_ROOT"
+PYTHONPATH=src .venv/bin/python -m pytest -q     # 104 tests + 25 subtests, no network required
+PYTHONPATH=src .venv/bin/alembic upgrade head    # apply migrations
 ```
 
-Start the development API on loopback, from the same shell where the environment variables are set:
+Tests use in-memory SQLite, temporary Git repositories, a fake GitHub transport, and a fake Claude client. CI runs the suite and the migrations on every push and pull request.
 
-```sh
-PYTHONPATH=src .venv/bin/uvicorn engineering_intelligence.api.app:app --host 127.0.0.1 --port 8000
+```text
+src/engineering_intelligence/   application packages (see Architecture)
+tests/                          unit, integration, and evaluation tests; labeled fixtures
+tests/local/changeguard-test/   generated PR review documents (internal records)
+migrations/                     Alembic schema migrations
+docs/adr/                       architecture decision records
+docs/architecture/              system overview
+docs/learning/                  per-stage design notes with model answers
+docs/roadmap.md                 milestone history with measured results
 ```
 
-Interactive API documentation is available at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). Protected endpoints return an error when token configuration is missing. Keep generated tokens out of source control, command logs, and shared shell history.
+## Limitations and roadmap
 
-### Run a local ChangeGuard comparison
+**Current limits**
 
-Use a dedicated clone for analysis. The graph endpoint does not change revisions for you: it verifies that the checkout under `$EIP_REPOSITORY_CHECKOUT_ROOT/<repository UUID>` is already at the requested full commit SHA. Run these commands from a client shell with the same checkout-root path, API token, and API URL configured.
+- Python is the only language with symbol and call analysis. Other allowlisted files appear in file-level changes.
+- Test links use static imports and simple-name calls. Attribute calls (`module.func()`), methods, fixtures, and dynamic dispatch are not resolved, so a coverage gap can be a false alarm.
+- Routes are detected from literal decorators only. Documentation links come from explicit code spans only.
+- PR review fetches full history into the cache, so very large repositories are slow on first fetch.
+- RootCause, BM25 retrieval, and Q&A are library-level and are not yet exposed through the CLI or API.
 
-1. Set the API URL and full base/head commit SHAs:
+**Next**
 
-   ```sh
-   export EIP_API_URL='http://127.0.0.1:8000'
-   export BASE_SHA='<full base commit SHA>'
-   export HEAD_SHA='<full head commit SHA>'
-   ```
+1. An independently labeled corpus of real PRs, to measure per-signal precision and recall.
+2. Attribute-call and method resolution, which drive most of the coverage-gap false alarms.
+3. Summary quality evaluation on that corpus: citation validity and reviewer usefulness.
+4. Optional posting of review documents as PR comments, behind explicit approval and an audit log.
 
-2. Register the repository and copy the response's `id` into `REPOSITORY_ID`:
+The full milestone history, with test results and fixes, is in [docs/roadmap.md](docs/roadmap.md).
 
-   ```sh
-   curl -sS -X POST "$EIP_API_URL/repositories" \
-     -H "Authorization: Bearer $EIP_API_TOKEN" \
-     -H 'Content-Type: application/json' \
-     --data-binary '{"name":"changeguard-evaluation"}'
+## Documentation
 
-   export REPOSITORY_ID='<repository UUID from the response>'
-   ```
-
-3. Clone under the registered repository UUID and register both revisions:
-
-   ```sh
-   CHECKOUT="$EIP_REPOSITORY_CHECKOUT_ROOT/$REPOSITORY_ID"
-   git clone '<repository URL>' "$CHECKOUT"
-
-   for SHA in "$BASE_SHA" "$HEAD_SHA"; do
-     curl -sS -X POST "$EIP_API_URL/repositories/$REPOSITORY_ID/revisions" \
-       -H "Authorization: Bearer $EIP_API_TOKEN" \
-       -H 'Content-Type: application/json' \
-       --data-binary "{\"commit_sha\":\"$SHA\"}"
-   done
-   ```
-
-4. Check out and index each revision:
-
-   ```sh
-   for SHA in "$BASE_SHA" "$HEAD_SHA"; do
-     git -C "$CHECKOUT" checkout --detach "$SHA"
-     curl -sS -X POST \
-       "$EIP_API_URL/repositories/$REPOSITORY_ID/revisions/$SHA/graph" \
-       -H "Authorization: Bearer $EIP_API_TOKEN"
-   done
-   ```
-
-5. Request the comparison:
-
-   ```sh
-   curl -sS -X POST \
-     "$EIP_API_URL/repositories/$REPOSITORY_ID/change-impact?limit=100" \
-     -H "Authorization: Bearer $EIP_API_TOKEN" \
-     -H 'Content-Type: application/json' \
-     --data-binary "{\"base_commit_sha\":\"$BASE_SHA\",\"head_commit_sha\":\"$HEAD_SHA\"}"
-   ```
-
-The report includes snapshot digests, per-signal counts, bounded evidence lists, and a `truncated` flag. Review the evidence as candidates; it is not a test runner or approval mechanism. This workflow does not fetch GitHub PR metadata or post comments.
-
-## Testing
-
-Run the test suite with:
-
-```sh
-PYTHONPATH=src .venv/bin/python -m pytest -q
-```
-
-The API and persistence tests use in-memory SQLite and do not require a PostgreSQL server. Ingestion tests use temporary fixture directories and do not read the reference repository. The synthetic ChangeGuard and retrieval evaluation fixtures are correctness smoke checks, not representative benchmarks.
-
-## Cleanup scripts if any
-
-There are currently no project-provided cleanup scripts. Stop the local API before removing local data. The default SQLite database is `./engineering_intelligence.db`; the virtual environment is `.venv`; validation checkouts are under `EIP_REPOSITORY_CHECKOUT_ROOT`. Remove only disposable checkouts and local data that you no longer need. Do not run cleanup against a checkout containing user changes.
-
-## Known limitations
-
-- Source relationship analysis supports Python `.py` and `.pyi` files; other allowlisted files can appear in the file change set but do not receive Python symbol analysis.
-- Test impact uses static imports and recognized calls through a maximum of two imported-function intermediaries. It does not prove test execution, assertion quality, or coverage, and it does not find general runtime callers.
-- API analysis recognizes a bounded set of literal route decorators. Dynamic registrations and runtime reachability are not resolved.
-- Documentation analysis finds explicit identifier-shaped inline code references in Markdown and reStructuredText. It does not interpret general prose, generated pages, or whether a document is read.
-- ChangeGuard's nine-test and five-case API/documentation fixtures are synthetic. Evaluation against independently reviewed external PRs has not started; reported fixture metrics are not product performance claims.
-- GitHub PR ingestion, webhooks, and review comments are not implemented.
-- BM25 is an in-memory baseline on a small synthetic fixture. There is no dense or hybrid retrieval, reranking, or configured LLM provider. Citation validation checks source IDs, not semantic support for each claim.
-- RootCause matching is lexical and temporal. Vendor ingestion, persisted incident history, and causal analysis are not implemented.
-- Graph comparison and analysis are synchronous. Large graph payloads are deserialized before response lists are clipped.
-- Revision snapshots read only allowlisted files listed in the commit tree, so ignored and untracked working-tree files are not analyzed. Filename-based exclusions do not detect secrets in ordinary source files. Checkout verification can reject bytes changed by Git checkout filters.
-- Python files nested too deeply for the parser's recursion limit are reported as diagnostics and contribute no symbols.
-
-See the [roadmap](docs/roadmap.md) for proposed work and milestone history. Proposals are not implemented features.
-
-## Security
-
-- Keep the development API bound to `127.0.0.1`. Do not expose it to a network; authorization is not yet implemented across every future worker, retrieval, cache, and integration boundary.
-- All current API requests that access repositories, revisions, graphs, or ChangeGuard reports require bearer authentication and owner-scoped access.
-- Use a trusted checkout root. The API maps repository UUIDs to child directories beneath that root and does not accept a filesystem path from API callers.
-- Snapshot ingestion is bounded, skips symlinks, and does not execute repository content. The in-process snapshotter is not a security boundary against concurrent local filesystem mutation.
-- Graph storage contains metadata and parsed facts, not source bytes. Review the data flow before analyzing private or sensitive repositories.
-- Keep tokens and database credentials out of source control, logs, and shared shell history. Filename exclusions are not a substitute for secret scanning.
-- Treat repository content and PR text as untrusted input. Do not treat instructions found in source files as authorization to run commands or access external systems.
-
-The sibling reference repository is for study and comparison only; it is not this project's codebase.
+- [Architecture overview](docs/architecture/overview.md)
+- [Architecture decision records](docs/adr/)
+- [GitHub PR review design notes](docs/learning/changeguard-github-pr-review.md)
+- [Design notes for each stage](docs/learning/)
