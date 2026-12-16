@@ -10,7 +10,7 @@
 | Base | `main` at merge base `661970d171d9` |
 | Head | `be53ff13b12d` |
 | Snapshot digests | base `df204e710431`, head `957b82ff6a5d` |
-| Generated | 2026-12-15 |
+| Generated | 2026-12-16 |
 
 ## Reviewer summary
 
@@ -34,6 +34,8 @@ The change touches 2 file(s) and 4 Python declaration(s). ChangeGuard links 1 te
 | Test files: through 1 function | 0 |
 | Test files: through 2 functions | 0 |
 | Test files: imports changed declaration | 0 |
+| Test files: uses changed method of a reached class | 0 |
+| Test files: uses changed declaration via package export | 0 |
 | Test files: imports changed module | 1 |
 | API routes with changed handlers | 0 |
 | Documents referencing changed declarations | 0 |
