@@ -8,6 +8,7 @@ from uuid import UUID
 from engineering_intelligence.domain.repositories import Repository, Revision
 from engineering_intelligence.parsing.python_ast import (
     AttributeReference,
+    MemberRead,
     CallReference,
     DocumentationReference,
     ImportReference,
@@ -44,6 +45,7 @@ class ModuleNode:
     imported_calls: tuple[CallReference, ...] = ()
     routes: tuple[RouteReference, ...] = ()
     attribute_references: tuple[AttributeReference, ...] = ()
+    member_reads: tuple[MemberRead, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -214,6 +216,7 @@ def build_import_graph(
             imported_calls=module.imported_calls,
             routes=module.routes,
             attribute_references=module.attribute_references,
+            member_reads=module.member_reads,
         )
         for module in parsed_snapshot.modules
     )

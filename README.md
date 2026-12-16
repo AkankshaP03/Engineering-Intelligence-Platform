@@ -126,8 +126,9 @@ Each signal is reported separately, so reviewers can weigh them and so each one 
 | Direct test call | A recognized test function calls an imported, changed top-level function | That the test asserts on the changed behavior |
 | One/two-hop call path | Test → imported function(s) → changed function, each hop by import plus simple-name call | Runtime reachability through dynamic dispatch |
 | Declaration import | A test imports a changed top-level class or function by name | That the import is used |
+| Method use | A test reaches a class (or a subclass, through resolved base classes) by import or export, **and** reads the changed method's name on some object (`app.add_url_rule(...)`) | That the receiver is an instance of that class |
 | Package export | A test reaches a changed declaration through a package re-export (`from pkg import X`, or `import pkg` then `pkg.X`), resolved through explicit, aliased, and `*` re-exports | That the test exercises the changed part of `X` |
-| Broad impact | A changed declaration is reachable via package exports from more than 10 test files; one "run the full suite" case replaces per-file cases | That every one of those tests is affected |
+| Broad impact | A changed declaration or method is reachable via package exports or method use from more than 10 test files; one "run the full suite" case replaces per-file cases | That every one of those tests is affected |
 | Module import | A test imports a module whose bytes changed | Any use of the changed code |
 | API route | A literal route decorator (`@router.get("/x")`) is attached to a changed handler | That the route is registered at runtime |
 | Documentation reference | A Markdown/RST code span names a changed declaration (qualified, or unambiguous short name) | That the prose is inaccurate |
@@ -174,15 +175,16 @@ The API is a local service: keep it on `127.0.0.1`. Token rotation, OIDC, and au
 
 ChangeGuard is scored on **30 merged PRs** from `psf/requests`, `pallets/flask`, and `encode/httpx`. The PR's own test edits are **held out**: tests are restored to their merge-base content, so ChangeGuard sees only the source change. Ground truth is the existing test files the author then edited. Full method and per-PR results: [docs/evaluation/real-prs.md](docs/evaluation/real-prs.md).
 
-| | Baseline | + package exports, broad cap |
-|---|---:|---:|
-| Recall (edited tests found) | 0.30 | **0.40** |
-| Edit precision (lower bound) | 0.50 | 0.38 |
-| PRs with at least one correct test | 13/29 | **18/29** |
-| `encode/httpx` recall | 0/15 | 5/15 |
-| PRs flagged "run the full suite" | — | 5/30 |
+| | Baseline | + package exports, broad cap | + class hierarchy, method use |
+|---|---:|---:|---:|
+| Recall (edited tests found) | 0.30 | 0.40 | **0.53** |
+| Edit precision (lower bound) | 0.50 | 0.38 | **0.41** |
+| PRs with at least one correct test | 13/29 | 18/29 | **21/29** |
+| `encode/httpx` recall | 0/15 | 5/15 | 5/15 |
+| `pallets/flask` recall | 5/23 | 5/23 | 11/23 |
+| PRs flagged "run the full suite" | — | 5/30 | 5/30 |
 
-The baseline found every edited test in `requests` and none in `httpx`. The cause was that `httpx` tests use `import httpx` and `httpx.URL`, re-exported from private modules. Following package exports fixed that. It also exposed hub classes such as `flask.Flask`, reachable from ~27 test files, and those now produce one suite-level case. Remaining misses (inheritance, class-level change granularity) are listed in the write-up.
+Each step came from diagnosing misses. `httpx` tests use `import httpx` and `httpx.URL`, re-exported from private modules, so ChangeGuard now follows package exports. That exposed hub classes such as `flask.Flask`, reachable from ~27 test files, which now produce one suite-level case. Flask tests call changed methods on fixtures (`app.add_url_rule(...)`) defined on private base classes, so ChangeGuard now resolves class hierarchies and matches method names. No PR lost recall at any step. The remaining misses, and why they are deferred, are listed in the write-up.
 
 ```sh
 PYTHONPATH=src .venv/bin/python -m engineering_intelligence.evaluation.real_prs tests/fixtures/real_prs.json
@@ -265,16 +267,16 @@ docs/roadmap.md                 milestone history with measured results
 **Current limits**
 
 - Python is the only language with symbol and call analysis. Other allowlisted files appear in file-level changes.
-- Test links use static imports, simple-name calls, and package-export attribute reads (`pkg.X`). Methods, inheritance, fixtures, and dynamic dispatch are not resolved, so a coverage gap can be a false alarm.
-- A change to one method marks its whole class as changed, which can make widely used classes produce broad-impact cases.
+- Test links use static imports, simple-name calls, package-export attribute reads (`pkg.X`), and method names read on classes a test reaches. Receivers are not type-inferred, and private helpers reached only through public classes, fixtures' return values, and dynamic access (`getattr`) are not resolved, so a coverage gap can be a false alarm.
+- A change to one method marks its whole class as changed for class-level signals, which can make widely used classes produce broad-impact cases.
 - Routes are detected from literal decorators only. Documentation links come from explicit code spans only.
 - PR review fetches full history into the cache, so very large repositories are slow on first fetch.
 - RootCause, BM25 retrieval, and Q&A are library-level and are not yet exposed through the CLI or API.
 
 **Next**
 
-1. Base-class following and method-level change granularity, the two largest remaining miss causes on the real-PR corpus.
-2. Diagnose the remaining no-prediction PRs and extend the corpus beyond three libraries.
+1. Link private helpers to the public declarations that call them, and measure whether that yields file-level hits or only broad cases.
+2. Extend the corpus beyond three libraries, including an application repository.
 3. Summary quality evaluation on the real-PR corpus: citation validity and reviewer usefulness.
 4. Optional posting of review documents as PR comments, behind explicit approval and an audit log.
 

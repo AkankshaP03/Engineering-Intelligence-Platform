@@ -22,6 +22,9 @@ class ParsedSymbol:
     end_line: int
     is_async: bool = False
     ast_sha256: str = ""
+    # Dotted base-class expressions (``Base``, ``pkg.Base``) for classes;
+    # other base expressions (calls, subscripts) are omitted.
+    bases: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,19 @@ class AttributeReference:
     attribute: str
     line: int
     scope: str | None
+
+
+@dataclass(frozen=True)
+class MemberRead:
+    """An attribute name read on any object in a test module (``client.options``).
+
+    Recorded once per attribute name with its first line. Receivers are not
+    typed, so this is only meaningful combined with evidence that the test
+    reaches the class that defines the member.
+    """
+
+    attribute: str
+    line: int
 
 
 @dataclass(frozen=True)
@@ -121,6 +137,7 @@ class ParsedModule:
     imported_calls: tuple[CallReference, ...] = ()
     routes: tuple[RouteReference, ...] = ()
     attribute_references: tuple[AttributeReference, ...] = ()
+    member_reads: tuple[MemberRead, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -168,6 +185,17 @@ def _end_line(node: ast.AST) -> int:
     return getattr(node, "end_lineno", None) or getattr(node, "lineno", 1)
 
 
+def _dotted_name(node: ast.expr) -> str | None:
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
 class _PythonFactsVisitor(ast.NodeVisitor):
     def __init__(self, *, collect_test_calls: bool) -> None:
         self.symbols: list[ParsedSymbol] = []
@@ -176,6 +204,7 @@ class _PythonFactsVisitor(ast.NodeVisitor):
         self.test_calls: list[CallReference] = []
         self.name_calls: list[CallReference] = []
         self.attribute_reads: list[AttributeReference] = []
+        self.member_reads: dict[str, int] = {}
         self.collect_test_calls = collect_test_calls
         self.scope: list[str] = []
 
@@ -229,6 +258,11 @@ class _PythonFactsVisitor(ast.NodeVisitor):
         is_async: bool = False,
     ) -> None:
         qualified_name = self._qualified_name(node.name)
+        bases = tuple(
+            name
+            for name in (_dotted_name(base) for base in getattr(node, "bases", ()))
+            if name is not None
+        )
         for decorator in node.decorator_list:
             self.routes.extend(self._literal_route(decorator, qualified_name))
         self.symbols.append(
@@ -239,6 +273,7 @@ class _PythonFactsVisitor(ast.NodeVisitor):
                 start_line=_start_line(node),
                 end_line=_end_line(node),
                 is_async=is_async,
+                bases=bases,
                 ast_sha256=hashlib.sha256(
                     ast.dump(node, include_attributes=False).encode("utf-8")
                 ).hexdigest(),
@@ -286,6 +321,10 @@ class _PythonFactsVisitor(ast.NodeVisitor):
         )
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
+        if self.collect_test_calls and isinstance(node.ctx, ast.Load):
+            line = self.member_reads.get(node.attr)
+            if line is None or node.lineno < line:
+                self.member_reads[node.attr] = node.lineno
         if (
             self.collect_test_calls
             and isinstance(node.value, ast.Name)
@@ -492,6 +531,10 @@ def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, Parse
             imported_calls=imported_calls,
             routes=tuple(sorted(visitor.routes, key=lambda item: (item.line, item.method, item.path))),
             attribute_references=attribute_references,
+            member_reads=tuple(
+                MemberRead(attribute, line)
+                for attribute, line in sorted(visitor.member_reads.items(), key=lambda item: (item[1], item[0]))
+            ),
         ),
         None,
     )

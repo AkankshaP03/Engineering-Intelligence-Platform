@@ -113,6 +113,25 @@ class ReexportTestImpactCandidate:
 
 
 @dataclass(frozen=True)
+class MethodTestImpactCandidate:
+    """A test that reads a changed method's name and reaches its class.
+
+    The test reaches ``reached_class`` (by import or package export), which is
+    ``changed_class`` or a subclass of it, and reads ``.<changed_method>`` on
+    some object. Receivers are not typed: this is name-level evidence.
+    """
+
+    test_path: str
+    changed_module_path: str
+    changed_class: str
+    changed_method: str
+    reached_class_path: str
+    reached_class: str
+    base_member_lines: tuple[int, ...]
+    head_member_lines: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class TestCallImpactCandidate:
     """A test function that calls an imported, changed top-level symbol."""
 
@@ -213,6 +232,7 @@ class ChangeImpactReport:
     api_candidates: tuple[ApiImpactCandidate, ...]
     documentation_candidates: tuple[DocumentationImpactCandidate, ...]
     reexport_test_candidates: tuple[ReexportTestImpactCandidate, ...] = ()
+    method_test_candidates: tuple[MethodTestImpactCandidate, ...] = ()
 
 
 def _symbol_map(graph: CodeGraph) -> dict[tuple[str, str, str], tuple[str, ParsedSymbol]]:
@@ -425,6 +445,18 @@ class _SideIndex:
     modules_by_path: dict[str, ModuleNode]
     resolved_imports: dict[str, tuple[ImportEdge, ...]]
     calls_in_scope: dict[tuple[str, str], tuple[CallReference, ...]]
+    paths_by_module: dict[str, str]
+
+
+def _unique_module_paths(graph: CodeGraph) -> dict[str, str]:
+    """Module name to path, keeping only names that map to exactly one file."""
+    seen: dict[str, list[str]] = {}
+    for edge in graph.import_edges:
+        if edge.resolution_status == "resolved" and edge.target_path is not None:
+            seen.setdefault(edge.requested_module, []).append(edge.target_path)
+    for module in graph.modules:
+        seen.setdefault(module.module_name, []).append(module.path)
+    return {name: paths[0] for name, paths in seen.items() if len(set(paths)) == 1}
 
 
 def _side_index(graph: CodeGraph) -> _SideIndex:
@@ -442,6 +474,7 @@ def _side_index(graph: CodeGraph) -> _SideIndex:
         modules_by_path={module.path: module for module in graph.modules},
         resolved_imports={path: tuple(edges) for path, edges in resolved.items()},
         calls_in_scope={key: tuple(items) for key, items in calls.items()},
+        paths_by_module=_unique_module_paths(graph),
     )
 
 
@@ -566,6 +599,169 @@ def _resolve_export(
         if found is not None:
             return found
     return None
+
+
+def _declares(index: _SideIndex, path: str, name: str) -> bool:
+    module = index.modules_by_path.get(path)
+    return module is not None and any(symbol.qualified_name == name for symbol in module.symbols)
+
+
+def _declaration_of(
+    index: _SideIndex,
+    path: str,
+    name: str,
+    seen: frozenset[tuple[str, str]] = frozenset(),
+) -> tuple[str, str] | None:
+    """Where top-level ``name``, as visible in module ``path``, is declared.
+
+    Follows module-level ``from X import name`` bindings (aliases and ``*``)
+    with the same depth bound and cycle guard as export resolution.
+    """
+    if _declares(index, path, name):
+        return path, name
+    if len(seen) >= _MAX_EXPORT_DEPTH or (path, name) in seen:
+        return None
+    seen = seen | {(path, name)}
+    star_targets: list[str] = []
+    for edge in index.resolved_imports.get(path, ()):
+        if edge.source_scope is not None or not _is_symbol_import(edge):
+            continue
+        for imported, alias in edge.imported_names:
+            if imported == "*":
+                star_targets.append(edge.target_path or "")
+            elif (alias or imported) == name:
+                return _declaration_of(index, edge.target_path or "", imported, seen)
+    for target in star_targets:
+        found = _declaration_of(index, target, name, seen)
+        if found is not None:
+            return found
+    return None
+
+
+def _resolve_dotted(index: _SideIndex, path: str, dotted: str) -> tuple[str, str] | None:
+    """Resolve ``Name`` or ``module_alias.Name`` as written in module ``path``."""
+    if "." not in dotted:
+        return _declaration_of(index, path, dotted)
+    binding, _, name = dotted.rpartition(".")
+    for edge in index.resolved_imports.get(path, ()):
+        if edge.source_scope is not None:
+            continue
+        for imported, alias in edge.imported_names:
+            if (alias or imported) != binding:
+                continue
+            if not _is_symbol_import(edge):
+                return _declaration_of(index, edge.target_path or "", name)
+            # ``from pkg import submodule`` binds a module, not a declaration.
+            submodule = index.paths_by_module.get(f"{edge.requested_module}.{imported}")
+            if submodule is not None:
+                return _declaration_of(index, submodule, name)
+    return None
+
+
+_MAX_CLASS_DEPTH = 8
+
+
+def _class_ancestors(index: _SideIndex) -> dict[tuple[str, str], frozenset[tuple[str, str]]]:
+    """Map each top-level class to itself plus its resolvable in-repo ancestors."""
+    direct: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {}
+    for module in index.modules:
+        for symbol in module.symbols:
+            if symbol.kind != "class" or "." in symbol.qualified_name:
+                continue
+            resolved = (_resolve_dotted(index, module.path, base) for base in symbol.bases)
+            direct[(module.path, symbol.qualified_name)] = tuple(
+                item for item in resolved if item is not None
+            )
+    ancestors: dict[tuple[str, str], frozenset[tuple[str, str]]] = {}
+    for key in direct:
+        found = {key}
+        frontier = [key]
+        for _depth in range(_MAX_CLASS_DEPTH):
+            frontier = [base for item in frontier for base in direct.get(item, ()) if base not in found]
+            if not frontier:
+                break
+            found.update(frontier)
+        ancestors[key] = frozenset(found)
+    return ancestors
+
+
+def _changed_methods_by_class(
+    changed_symbols: tuple[SymbolChange, ...],
+) -> dict[tuple[str, str], frozenset[str]]:
+    # Dunder methods are reached implicitly (construction, operators), never
+    # by reading the name, so they stay class-level evidence only.
+    grouped: dict[tuple[str, str], set[str]] = {}
+    for symbol in changed_symbols:
+        parts = symbol.qualified_name.split(".")
+        if symbol.kind != "function" or len(parts) != 2 or parts[1].startswith("__"):
+            continue
+        grouped.setdefault((symbol.path, parts[0]), set()).add(parts[1])
+    return {key: frozenset(names) for key, names in grouped.items()}
+
+
+def _classes_reached_by_test(index: _SideIndex, test_path: str) -> set[tuple[str, str]]:
+    module = index.modules_by_path.get(test_path)
+    reached: set[tuple[str, str]] = set()
+    for edge in index.resolved_imports.get(test_path, ()):
+        target = edge.target_path or ""
+        if _is_symbol_import(edge):
+            names = [name for name, _alias in edge.imported_names if name != "*"]
+        else:
+            bindings = {
+                alias or name
+                for name, alias in edge.imported_names
+                if alias is not None or "." not in name
+            }
+            names = [
+                reference.attribute
+                for reference in (module.attribute_references if module else ())
+                if reference.base_name in bindings
+                and _scope_visible(edge.source_scope, reference.scope)
+            ]
+        for name in names:
+            found = _declaration_of(index, target, name)
+            if found is not None:
+                reached.add(found)
+    return reached
+
+
+def _method_test_candidates(
+    indexes: dict[RevisionSide, _SideIndex],
+    changed_symbols: tuple[SymbolChange, ...],
+) -> tuple[MethodTestImpactCandidate, ...]:
+    changed_methods = _changed_methods_by_class(changed_symbols)
+    if not changed_methods:
+        return ()
+    grouped: dict[tuple[str, str, str, str, str, str], dict[RevisionSide, set[int]]] = {}
+    for side, index in indexes.items():
+        ancestors = _class_ancestors(index)
+        for module in index.modules:
+            if not _is_test_module(module.path) or not module.member_reads:
+                continue
+            reads = {read.attribute: read.line for read in module.member_reads}
+            for reached in _classes_reached_by_test(index, module.path):
+                for owner in ancestors.get(reached, frozenset({reached})):
+                    for method in changed_methods.get(owner, frozenset()):
+                        line = reads.get(method)
+                        if line is None:
+                            continue
+                        key = (module.path, owner[0], owner[1], method, reached[0], reached[1])
+                        grouped.setdefault(key, {"base": set(), "head": set()})[side].add(line)
+    return tuple(
+        MethodTestImpactCandidate(
+            test_path=test_path,
+            changed_module_path=changed_path,
+            changed_class=changed_class,
+            changed_method=method,
+            reached_class_path=reached_path,
+            reached_class=reached_class,
+            base_member_lines=_lines(sides["base"]),
+            head_member_lines=_lines(sides["head"]),
+        )
+        for (test_path, changed_path, changed_class, method, reached_path, reached_class), sides in sorted(
+            grouped.items()
+        )
+    )
 
 
 def _scope_visible(edge_scope: str | None, reference_scope: str | None) -> bool:
@@ -981,4 +1177,5 @@ def compare_graphs(base: CodeGraph, head: CodeGraph) -> ChangeImpactReport:
             base, head, symbol_changes
         ),
         reexport_test_candidates=_reexport_test_candidates(indexes, changed_by_path),
+        method_test_candidates=_method_test_candidates(indexes, symbol_changes),
     )

@@ -18,6 +18,7 @@ from engineering_intelligence.graph.imports import (
 )
 from engineering_intelligence.parsing.python_ast import (
     AttributeReference,
+    MemberRead,
     CallReference,
     DocumentationReference,
     ParseDiagnostic,
@@ -70,7 +71,10 @@ def _decode_graph(row: GraphIndexRow) -> CodeGraph:
         ModuleNode(
             **{
                 **module,
-                "symbols": tuple(ParsedSymbol(**symbol) for symbol in module["symbols"]),
+                "symbols": tuple(
+                    ParsedSymbol(**{**symbol, "bases": tuple(symbol.get("bases", ()))})
+                    for symbol in module["symbols"]
+                ),
                 "test_calls": tuple(
                     CallReference(**call) for call in module.get("test_calls", [])
                 ),
@@ -79,6 +83,9 @@ def _decode_graph(row: GraphIndexRow) -> CodeGraph:
                 ),
                 "routes": tuple(
                     RouteReference(**route) for route in module.get("routes", [])
+                ),
+                "member_reads": tuple(
+                    MemberRead(**read) for read in module.get("member_reads", [])
                 ),
                 "attribute_references": tuple(
                     AttributeReference(**reference)

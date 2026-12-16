@@ -23,18 +23,19 @@ SIGNAL_LABELS = {
     "direct_call": "test calls changed function",
     "one_hop": "test reaches change through 1 function",
     "two_hop": "test reaches change through 2 functions",
+    "method_use": "test uses changed method of a class it reaches",
     "symbol_import": "test imports changed declaration",
     "reexport": "test uses changed declaration via package export",
     "module_import": "test imports changed module",
 }
 _SIGNAL_ORDER = tuple(SIGNAL_LABELS)
 _MAX_EVIDENCE_PER_CASE = 6
-# A changed declaration that package exports connect to more test files than
-# this is a hub (``flask.Flask``, ``httpx.Client``). Listing every test file is
-# not useful review advice; one "run the full suite" case replaces them. Only
-# the export signal is collapsed: direct, call-path, and import evidence still
-# produce per-file cases.
-BROAD_EXPORT_TEST_FILES = 10
+# A changed declaration or method that package exports or method-name reads
+# connect to more test files than this is a hub (``flask.Flask``,
+# ``App.route``). Listing every test file is not useful review advice; one
+# "run the full suite" case replaces them. Only these two wide signals are
+# collapsed: direct, call-path, and import evidence still produce per-file cases.
+BROAD_IMPACT_TEST_FILES = 10
 
 
 @dataclass(frozen=True)
@@ -75,20 +76,51 @@ def _location(path: str, head: tuple[int, ...], base: tuple[int, ...]) -> str:
     return f"{path}:{line}{suffix}"
 
 
-def _export_reach(report: ChangeImpactReport) -> dict[tuple[str, str], set[str]]:
-    reach: dict[tuple[str, str], set[str]] = {}
+def _wide_evidence(report: ChangeImpactReport) -> list[tuple[tuple[str, str], str, str, EvidenceLine]]:
+    """Export and method-use evidence as ``(changed key, test path, signal, line)``."""
+    entries = []
     for item in report.reexport_test_candidates:
-        reach.setdefault((item.changed_module_path, item.changed_symbol), set()).add(item.test_path)
-    return reach
+        entries.append((
+            (item.changed_module_path, item.changed_symbol),
+            item.test_path,
+            "reexport",
+            EvidenceLine(
+                SIGNAL_LABELS["reexport"],
+                _location(item.test_path, item.head_reference_lines, item.base_reference_lines),
+                f"`{item.exported_name}` from `{item.export_module_path}` is "
+                f"`{item.changed_symbol}` in `{item.changed_module_path}`",
+            ),
+        ))
+    for item in report.method_test_candidates:
+        via = (
+            f" via subclass `{item.reached_class}`"
+            if (item.reached_class_path, item.reached_class) != (item.changed_module_path, item.changed_class)
+            else ""
+        )
+        entries.append((
+            (item.changed_module_path, f"{item.changed_class}.{item.changed_method}"),
+            item.test_path,
+            "method_use",
+            EvidenceLine(
+                SIGNAL_LABELS["method_use"],
+                _location(item.test_path, item.head_member_lines, item.base_member_lines),
+                f"reads `.{item.changed_method}`; `{item.changed_class}` in "
+                f"`{item.changed_module_path}`{via}",
+            ),
+        ))
+    return entries
 
 
-def _broad_keys(report: ChangeImpactReport) -> set[tuple[str, str]]:
-    return {key for key, tests in _export_reach(report).items() if len(tests) > BROAD_EXPORT_TEST_FILES}
+def _broad_reach(report: ChangeImpactReport) -> dict[tuple[str, str], set[str]]:
+    reach: dict[tuple[str, str], set[str]] = {}
+    for key, test_path, _signal, _line in _wide_evidence(report):
+        reach.setdefault(key, set()).add(test_path)
+    return {key: tests for key, tests in reach.items() if len(tests) > BROAD_IMPACT_TEST_FILES}
 
 
 def _test_cases(report: ChangeImpactReport) -> list[tuple[str, CaseArea, str, str, str, list[EvidenceLine]]]:
     by_test: dict[str, list[tuple[int, EvidenceLine]]] = {}
-    broad = _broad_keys(report)
+    broad = _broad_reach(report)
 
     def add(signal: str, test_path: str, evidence: EvidenceLine) -> None:
         by_test.setdefault(test_path, []).append((_SIGNAL_ORDER.index(signal), evidence))
@@ -118,15 +150,9 @@ def _test_cases(report: ChangeImpactReport) -> list[tuple[str, CaseArea, str, st
             _location(item.test_path, item.head_import_lines, item.base_import_lines),
             f"imports `{item.changed_symbol}` from `{item.changed_module_path}`",
         ))
-    for item in report.reexport_test_candidates:
-        if (item.changed_module_path, item.changed_symbol) in broad:
-            continue
-        add("reexport", item.test_path, EvidenceLine(
-            SIGNAL_LABELS["reexport"],
-            _location(item.test_path, item.head_reference_lines, item.base_reference_lines),
-            f"`{item.exported_name}` from `{item.export_module_path}` is "
-            f"`{item.changed_symbol}` in `{item.changed_module_path}`",
-        ))
+    for key, test_path, signal, line in _wide_evidence(report):
+        if key not in broad:
+            add(signal, test_path, line)
     for item in report.test_candidates:
         add("module_import", item.test_path, EvidenceLine(
             SIGNAL_LABELS["module_import"],
@@ -150,30 +176,23 @@ def _test_cases(report: ChangeImpactReport) -> list[tuple[str, CaseArea, str, st
 
 
 def _broad_impact_cases(report: ChangeImpactReport):
-    reach = _export_reach(report)
+    broad = _broad_reach(report)
+    entries = _wide_evidence(report)
     cases = []
-    for key in sorted(_broad_keys(report)):
+    for key in sorted(broad):
         changed_path, symbol = key
-        count = len(reach[key])
+        count = len(broad[key])
         samples = sorted(
-            (item for item in report.reexport_test_candidates
-             if (item.changed_module_path, item.changed_symbol) == key),
-            key=lambda item: item.test_path,
+            {(test_path, line) for entry_key, test_path, _signal, line in entries if entry_key == key},
+            key=lambda pair: (pair[0], pair[1].location, pair[1].detail),
         )
-        evidence = [
-            EvidenceLine(
-                SIGNAL_LABELS["reexport"],
-                _location(item.test_path, item.head_reference_lines, item.base_reference_lines),
-                f"`{item.exported_name}` from `{item.export_module_path}`",
-            )
-            for item in samples[:_MAX_EVIDENCE_PER_CASE]
-        ]
+        evidence = [line for _test_path, line in samples[:_MAX_EVIDENCE_PER_CASE]]
         cases.append((
             f"broad::{changed_path}::{symbol}",
             "broad_impact",
             f"{changed_path}::{symbol}",
-            f"used by {count} test files via package export",
-            f"Run the full test suite: `{symbol}` is reachable from {count} test files through package exports",
+            f"used by {count} test files",
+            f"Run the full test suite: `{symbol}` is reachable from {count} test files",
             evidence,
         ))
     return cases
@@ -233,6 +252,9 @@ def _coverage_gap_cases(report: ChangeImpactReport):
         )
         for item in collection
     }
+    covered.update(
+        (item.changed_module_path, item.changed_class) for item in report.method_test_candidates
+    )
     cases = []
     for symbol in report.changed_symbols:
         if (

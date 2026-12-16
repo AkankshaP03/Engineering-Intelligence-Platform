@@ -3,7 +3,7 @@
 import unittest
 
 from engineering_intelligence.changeguard.review import (
-    BROAD_EXPORT_TEST_FILES,
+    BROAD_IMPACT_TEST_FILES,
     build_review_test_cases,
 )
 from engineering_intelligence.domain.repositories import Repository, Revision
@@ -126,7 +126,7 @@ class ReexportImpactTests(unittest.TestCase):
 
 class BroadImpactCaseTests(unittest.TestCase):
     def test_hub_declaration_collapses_to_one_case_and_keeps_other_signals(self):
-        count = BROAD_EXPORT_TEST_FILES + 1
+        count = BROAD_IMPACT_TEST_FILES + 1
         tests = {
             f"tests/test_{index:02d}.py": "import pkg\n\ndef test_x():\n    pkg.Model()\n"
             for index in range(count)
@@ -147,11 +147,11 @@ class BroadImpactCaseTests(unittest.TestCase):
     def test_below_threshold_produces_per_file_cases(self):
         tests = {
             f"tests/test_{index:02d}.py": "import pkg\n\ndef test_x():\n    pkg.Model()\n"
-            for index in range(BROAD_EXPORT_TEST_FILES)
+            for index in range(BROAD_IMPACT_TEST_FILES)
         }
         cases = build_review_test_cases(_report({**PACKAGE, **tests}, MODEL_CHANGE))
 
-        self.assertEqual(sum(case.area == "test" for case in cases), BROAD_EXPORT_TEST_FILES)
+        self.assertEqual(sum(case.area == "test" for case in cases), BROAD_IMPACT_TEST_FILES)
         self.assertFalse(any(case.area == "broad_impact" for case in cases))
 
 

@@ -133,6 +133,20 @@ class ReexportTestImpactResponse(BaseModel):
     )
 
 
+class MethodTestImpactResponse(BaseModel):
+    test_path: str
+    changed_module_path: str
+    changed_class: str
+    changed_method: str
+    reached_class_path: str
+    reached_class: str
+    base_member_lines: list[int]
+    head_member_lines: list[int]
+    evidence_scope: Literal["static_member_name_and_class_reach"] = (
+        "static_member_name_and_class_reach"
+    )
+
+
 class TestCallImpactResponse(BaseModel):
     test_path: str
     changed_module_path: str
@@ -232,6 +246,7 @@ class ChangeImpactResponse(BaseModel):
     api_candidate_count: int
     documentation_candidate_count: int
     reexport_test_candidate_count: int
+    method_test_candidate_count: int
     changed_files: list[FileChangeResponse]
     changed_modules: list[ModuleChangeResponse]
     changed_symbols: list[SymbolChangeResponse]
@@ -244,4 +259,5 @@ class ChangeImpactResponse(BaseModel):
     api_candidates: list[ApiImpactResponse]
     documentation_candidates: list[DocumentationImpactResponse]
     reexport_test_candidates: list[ReexportTestImpactResponse]
+    method_test_candidates: list[MethodTestImpactResponse]
     truncated: bool

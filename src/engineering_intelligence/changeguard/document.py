@@ -124,6 +124,7 @@ def render_review_document(
         ("Test files: through 1 function", len(report.test_call_path_candidates)),
         ("Test files: through 2 functions", len(report.test_call_two_hop_candidates)),
         ("Test files: imports changed declaration", len(report.symbol_test_candidates)),
+        ("Test files: uses changed method of a reached class", len(report.method_test_candidates)),
         ("Test files: uses changed declaration via package export", len(report.reexport_test_candidates)),
         ("Test files: imports changed module", len(report.test_candidates)),
         ("API routes with changed handlers", len(report.api_candidates)),

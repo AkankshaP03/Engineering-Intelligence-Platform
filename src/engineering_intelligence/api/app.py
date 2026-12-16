@@ -21,6 +21,7 @@ from engineering_intelligence.api.schemas import (
     GraphAnalysisResponse,
     ImportImpactResponse,
     ModuleChangeResponse,
+    MethodTestImpactResponse,
     RepositoryCreate,
     ReexportTestImpactResponse,
     RepositoryResponse,
@@ -92,6 +93,11 @@ _CHANGE_IMPACT_SIGNALS = (
         "reexport_test_candidates",
         "reexport_test_candidate_count",
         ReexportTestImpactResponse,
+    ),
+    (
+        "method_test_candidates",
+        "method_test_candidate_count",
+        MethodTestImpactResponse,
     ),
 )
 
