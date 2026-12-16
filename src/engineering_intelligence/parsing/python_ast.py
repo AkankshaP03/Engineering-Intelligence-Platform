@@ -54,6 +54,21 @@ class CallReference:
 
 
 @dataclass(frozen=True)
+class AttributeReference:
+    """A ``name.attribute`` read in a test module where ``name`` is an import binding.
+
+    Lets impact analysis follow ``import pkg`` + ``pkg.Thing`` to the module
+    that declares ``Thing``. Recorded once per (name, attribute, scope) with
+    the first line it appears on.
+    """
+
+    base_name: str
+    attribute: str
+    line: int
+    scope: str | None
+
+
+@dataclass(frozen=True)
 class RouteReference:
     """A literal FastAPI/Starlette route decorator tied to its handler."""
 
@@ -105,6 +120,7 @@ class ParsedModule:
     test_calls: tuple[CallReference, ...] = ()
     imported_calls: tuple[CallReference, ...] = ()
     routes: tuple[RouteReference, ...] = ()
+    attribute_references: tuple[AttributeReference, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -159,6 +175,7 @@ class _PythonFactsVisitor(ast.NodeVisitor):
         self.routes: list[RouteReference] = []
         self.test_calls: list[CallReference] = []
         self.name_calls: list[CallReference] = []
+        self.attribute_reads: list[AttributeReference] = []
         self.collect_test_calls = collect_test_calls
         self.scope: list[str] = []
 
@@ -268,6 +285,22 @@ class _PythonFactsVisitor(ast.NodeVisitor):
             )
         )
 
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if (
+            self.collect_test_calls
+            and isinstance(node.value, ast.Name)
+            and isinstance(node.ctx, ast.Load)
+        ):
+            self.attribute_reads.append(
+                AttributeReference(
+                    base_name=node.value.id,
+                    attribute=node.attr,
+                    line=node.lineno,
+                    scope=".".join(self.scope) or None,
+                )
+            )
+        self.generic_visit(node)
+
     def visit_Call(self, node: ast.Call) -> None:
         if self.scope and isinstance(node.func, ast.Name):
             reference = CallReference(
@@ -338,6 +371,13 @@ class _FunctionBindingsVisitor(ast.NodeVisitor):
         # Lambda parameters and bodies have their own lexical scope. The call
         # matcher does not resolve that scope, so do not fold it into a parent.
         return
+
+
+def _enclosing_scopes(scope: str | None) -> tuple[str, ...]:
+    if not scope:
+        return ()
+    parts = scope.split(".")
+    return tuple(".".join(parts[:end]) for end in range(len(parts), 0, -1))
 
 
 def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, ParseDiagnostic | None]:
@@ -416,6 +456,28 @@ def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, Parse
             key=lambda item: (item.line, item.scope, item.called_name),
         )
     )
+    # Keep reads whose base is an import binding visible in that scope; local
+    # variables (``client.get``) are not module references.
+    # ``import a.b`` binds ``a``; an alias binds the alias.
+    module_bindings = {
+        (item.alias or item.name.split(".")[0], import_ref.scope)
+        for import_ref in visitor.imports
+        for item in import_ref.names
+    }
+    first_reads: dict[tuple[str, str, str | None], AttributeReference] = {}
+    for read in sorted(visitor.attribute_reads, key=lambda item: (item.line, item.scope or "")):
+        if (read.base_name, None) not in module_bindings and not any(
+            (read.base_name, scope) in module_bindings
+            for scope in _enclosing_scopes(read.scope)
+        ):
+            continue
+        first_reads.setdefault((read.base_name, read.attribute, read.scope), read)
+    attribute_references = tuple(
+        sorted(
+            first_reads.values(),
+            key=lambda item: (item.line, item.scope or "", item.base_name, item.attribute),
+        )
+    )
     line_count = max(1, len(content.splitlines()))
     return (
         ParsedModule(
@@ -429,6 +491,7 @@ def _parse_module(path: str, content: bytes) -> tuple[ParsedModule | None, Parse
             test_calls=test_calls,
             imported_calls=imported_calls,
             routes=tuple(sorted(visitor.routes, key=lambda item: (item.line, item.method, item.path))),
+            attribute_references=attribute_references,
         ),
         None,
     )

@@ -13,6 +13,7 @@ from engineering_intelligence.graph.impact import (
     SymbolTestImpactCandidate,
     TestCallImpactCandidate,
     OneHopTestCallPathCandidate,
+    ReexportTestImpactCandidate,
     compare_graphs,
 )
 from engineering_intelligence.graph.imports import (
@@ -36,6 +37,7 @@ __all__ = [
     "SymbolTestImpactCandidate",
     "TestCallImpactCandidate",
     "OneHopTestCallPathCandidate",
+    "ReexportTestImpactCandidate",
     "compare_graphs",
     "CodeGraph",
     "ImportEdge",

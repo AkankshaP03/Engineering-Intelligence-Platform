@@ -95,6 +95,24 @@ class SymbolTestImpactCandidate:
 
 
 @dataclass(frozen=True)
+class ReexportTestImpactCandidate:
+    """A test that reaches a changed declaration through a package re-export.
+
+    Covers ``from pkg import Thing`` and ``import pkg`` + ``pkg.Thing`` when
+    ``pkg`` re-exports ``Thing`` (explicitly or with ``*``) from the module
+    that declares it. Lines are the test's import or attribute-read lines.
+    """
+
+    test_path: str
+    export_module_path: str
+    exported_name: str
+    changed_module_path: str
+    changed_symbol: str
+    base_reference_lines: tuple[int, ...]
+    head_reference_lines: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class TestCallImpactCandidate:
     """A test function that calls an imported, changed top-level symbol."""
 
@@ -194,6 +212,7 @@ class ChangeImpactReport:
     test_call_two_hop_candidates: tuple[TwoHopTestCallPathCandidate, ...]
     api_candidates: tuple[ApiImpactCandidate, ...]
     documentation_candidates: tuple[DocumentationImpactCandidate, ...]
+    reexport_test_candidates: tuple[ReexportTestImpactCandidate, ...] = ()
 
 
 def _symbol_map(graph: CodeGraph) -> dict[tuple[str, str, str], tuple[str, ParsedSymbol]]:
@@ -498,6 +517,118 @@ def _symbol_test_candidates(
             head_import_lines=_lines(sides["head"]),
         )
         for (test_path, changed_path, symbol_name), sides in sorted(grouped.items())
+    )
+
+
+# Re-export chains in real packages are short (``pkg/__init__`` to
+# ``pkg/_impl``, sometimes through one sub-package); the bound keeps cyclic or
+# pathological export graphs cheap.
+_MAX_EXPORT_DEPTH = 4
+
+
+def _is_symbol_import(edge: ImportEdge) -> bool:
+    """``from X import a`` (names are declarations), not ``import X``."""
+    return edge.import_module is not None or edge.relative_level > 0
+
+
+def _resolve_export(
+    index: _SideIndex,
+    path: str,
+    name: str,
+    changed_by_path: dict[str, frozenset[str]],
+    seen: frozenset[tuple[str, str]] = frozenset(),
+) -> tuple[str, str] | None:
+    """Follow module-level ``from X import name`` re-exports to a changed declaration.
+
+    Returns ``(declaring_path, declared_name)`` only when the chain ends at a
+    changed top-level declaration. Declarations in ``path`` itself win over
+    re-exports, matching Python's name binding when a module defines a name.
+    """
+    if name in changed_by_path.get(path, frozenset()):
+        return path, name
+    if len(seen) >= _MAX_EXPORT_DEPTH or (path, name) in seen:
+        return None
+    module = index.modules_by_path.get(path)
+    if module is not None and any(symbol.qualified_name == name for symbol in module.symbols):
+        return None
+    seen = seen | {(path, name)}
+    star_targets: list[str] = []
+    for edge in index.resolved_imports.get(path, ()):
+        if edge.source_scope is not None or not _is_symbol_import(edge):
+            continue
+        for imported, alias in edge.imported_names:
+            if imported == "*":
+                star_targets.append(edge.target_path or "")
+            elif (alias or imported) == name:
+                return _resolve_export(index, edge.target_path or "", imported, changed_by_path, seen)
+    for target in star_targets:
+        found = _resolve_export(index, target, name, changed_by_path, seen)
+        if found is not None:
+            return found
+    return None
+
+
+def _scope_visible(edge_scope: str | None, reference_scope: str | None) -> bool:
+    if edge_scope is None:
+        return True
+    if reference_scope is None:
+        return False
+    return reference_scope == edge_scope or reference_scope.startswith(edge_scope + ".")
+
+
+def _reexport_test_candidates(
+    indexes: dict[RevisionSide, _SideIndex],
+    changed_by_path: dict[str, frozenset[str]],
+) -> tuple[ReexportTestImpactCandidate, ...]:
+    grouped: dict[tuple[str, str, str, str, str], dict[RevisionSide, set[int]]] = {}
+
+    def record(side, test_path, export_path, exported, found, line):
+        changed_path, changed_name = found
+        if changed_path == export_path:
+            return  # direct declaration: already a symbol or module import signal
+        key = (test_path, export_path, exported, changed_path, changed_name)
+        grouped.setdefault(key, {"base": set(), "head": set()})[side].add(line)
+
+    for side, index in indexes.items():
+        for edge in _test_import_edges(index):
+            target = edge.target_path or ""
+            if _is_symbol_import(edge):
+                for name, _alias in edge.imported_names:
+                    if name == "*":
+                        continue
+                    found = _resolve_export(index, target, name, changed_by_path)
+                    if found is not None:
+                        record(side, edge.source_path, target, name, found, edge.source_line)
+                continue
+            # ``import pkg`` / ``import pkg as p``: follow ``p.Name`` reads.
+            # ``import a.b`` binds ``a``, which is a different module; skip it.
+            for name, alias in edge.imported_names:
+                if alias is None and "." in name:
+                    continue
+                binding = alias or name
+                module = index.modules_by_path.get(edge.source_path)
+                for reference in module.attribute_references if module else ():
+                    if reference.base_name != binding or not _scope_visible(
+                        edge.source_scope, reference.scope
+                    ):
+                        continue
+                    found = _resolve_export(index, target, reference.attribute, changed_by_path)
+                    if found is not None:
+                        record(side, edge.source_path, target, reference.attribute, found, reference.line)
+
+    return tuple(
+        ReexportTestImpactCandidate(
+            test_path=test_path,
+            export_module_path=export_path,
+            exported_name=exported,
+            changed_module_path=changed_path,
+            changed_symbol=changed_name,
+            base_reference_lines=_lines(sides["base"]),
+            head_reference_lines=_lines(sides["head"]),
+        )
+        for (test_path, export_path, exported, changed_path, changed_name), sides in sorted(
+            grouped.items()
+        )
     )
 
 
@@ -849,4 +980,5 @@ def compare_graphs(base: CodeGraph, head: CodeGraph) -> ChangeImpactReport:
         documentation_candidates=_documentation_impact_candidates(
             base, head, symbol_changes
         ),
+        reexport_test_candidates=_reexport_test_candidates(indexes, changed_by_path),
     )

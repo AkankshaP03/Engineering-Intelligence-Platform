@@ -22,6 +22,7 @@ from engineering_intelligence.api.schemas import (
     ImportImpactResponse,
     ModuleChangeResponse,
     RepositoryCreate,
+    ReexportTestImpactResponse,
     RepositoryResponse,
     RevisionCreate,
     RevisionResponse,
@@ -86,6 +87,11 @@ _CHANGE_IMPACT_SIGNALS = (
         "documentation_candidates",
         "documentation_candidate_count",
         DocumentationImpactResponse,
+    ),
+    (
+        "reexport_test_candidates",
+        "reexport_test_candidate_count",
+        ReexportTestImpactResponse,
     ),
 )
 

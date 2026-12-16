@@ -15,7 +15,7 @@ from engineering_intelligence.graph.impact import ChangeImpactReport
 from engineering_intelligence.parsing.python_ast import is_test_module
 
 
-CaseArea = Literal["test", "api", "documentation", "coverage_gap"]
+CaseArea = Literal["test", "broad_impact", "api", "documentation", "coverage_gap"]
 
 # Strongest first. The label is shown to reviewers; it names the static rule,
 # never a claim about execution or coverage.
@@ -24,10 +24,17 @@ SIGNAL_LABELS = {
     "one_hop": "test reaches change through 1 function",
     "two_hop": "test reaches change through 2 functions",
     "symbol_import": "test imports changed declaration",
+    "reexport": "test uses changed declaration via package export",
     "module_import": "test imports changed module",
 }
 _SIGNAL_ORDER = tuple(SIGNAL_LABELS)
 _MAX_EVIDENCE_PER_CASE = 6
+# A changed declaration that package exports connect to more test files than
+# this is a hub (``flask.Flask``, ``httpx.Client``). Listing every test file is
+# not useful review advice; one "run the full suite" case replaces them. Only
+# the export signal is collapsed: direct, call-path, and import evidence still
+# produce per-file cases.
+BROAD_EXPORT_TEST_FILES = 10
 
 
 @dataclass(frozen=True)
@@ -68,8 +75,20 @@ def _location(path: str, head: tuple[int, ...], base: tuple[int, ...]) -> str:
     return f"{path}:{line}{suffix}"
 
 
+def _export_reach(report: ChangeImpactReport) -> dict[tuple[str, str], set[str]]:
+    reach: dict[tuple[str, str], set[str]] = {}
+    for item in report.reexport_test_candidates:
+        reach.setdefault((item.changed_module_path, item.changed_symbol), set()).add(item.test_path)
+    return reach
+
+
+def _broad_keys(report: ChangeImpactReport) -> set[tuple[str, str]]:
+    return {key for key, tests in _export_reach(report).items() if len(tests) > BROAD_EXPORT_TEST_FILES}
+
+
 def _test_cases(report: ChangeImpactReport) -> list[tuple[str, CaseArea, str, str, str, list[EvidenceLine]]]:
     by_test: dict[str, list[tuple[int, EvidenceLine]]] = {}
+    broad = _broad_keys(report)
 
     def add(signal: str, test_path: str, evidence: EvidenceLine) -> None:
         by_test.setdefault(test_path, []).append((_SIGNAL_ORDER.index(signal), evidence))
@@ -99,6 +118,15 @@ def _test_cases(report: ChangeImpactReport) -> list[tuple[str, CaseArea, str, st
             _location(item.test_path, item.head_import_lines, item.base_import_lines),
             f"imports `{item.changed_symbol}` from `{item.changed_module_path}`",
         ))
+    for item in report.reexport_test_candidates:
+        if (item.changed_module_path, item.changed_symbol) in broad:
+            continue
+        add("reexport", item.test_path, EvidenceLine(
+            SIGNAL_LABELS["reexport"],
+            _location(item.test_path, item.head_reference_lines, item.base_reference_lines),
+            f"`{item.exported_name}` from `{item.export_module_path}` is "
+            f"`{item.changed_symbol}` in `{item.changed_module_path}`",
+        ))
     for item in report.test_candidates:
         add("module_import", item.test_path, EvidenceLine(
             SIGNAL_LABELS["module_import"],
@@ -116,6 +144,36 @@ def _test_cases(report: ChangeImpactReport) -> list[tuple[str, CaseArea, str, st
             test_path,
             evidence[0].signal,
             f"Run `pytest {test_path}` and confirm assertions cover the changed behavior",
+            evidence,
+        ))
+    return cases
+
+
+def _broad_impact_cases(report: ChangeImpactReport):
+    reach = _export_reach(report)
+    cases = []
+    for key in sorted(_broad_keys(report)):
+        changed_path, symbol = key
+        count = len(reach[key])
+        samples = sorted(
+            (item for item in report.reexport_test_candidates
+             if (item.changed_module_path, item.changed_symbol) == key),
+            key=lambda item: item.test_path,
+        )
+        evidence = [
+            EvidenceLine(
+                SIGNAL_LABELS["reexport"],
+                _location(item.test_path, item.head_reference_lines, item.base_reference_lines),
+                f"`{item.exported_name}` from `{item.export_module_path}`",
+            )
+            for item in samples[:_MAX_EVIDENCE_PER_CASE]
+        ]
+        cases.append((
+            f"broad::{changed_path}::{symbol}",
+            "broad_impact",
+            f"{changed_path}::{symbol}",
+            f"used by {count} test files via package export",
+            f"Run the full test suite: `{symbol}` is reachable from {count} test files through package exports",
             evidence,
         ))
     return cases
@@ -171,6 +229,7 @@ def _coverage_gap_cases(report: ChangeImpactReport):
             report.test_call_path_candidates,
             report.test_call_two_hop_candidates,
             report.symbol_test_candidates,
+            report.reexport_test_candidates,
         )
         for item in collection
     }
@@ -198,7 +257,7 @@ def _coverage_gap_cases(report: ChangeImpactReport):
 
 def build_review_test_cases(report: ChangeImpactReport) -> tuple[ReviewTestCase, ...]:
     """Derive deterministic, numbered review test cases from a report."""
-    raw = [*_test_cases(report), *_api_cases(report), *_documentation_cases(report), *_coverage_gap_cases(report)]
+    raw = [*_test_cases(report), *_broad_impact_cases(report), *_api_cases(report), *_documentation_cases(report), *_coverage_gap_cases(report)]
     return tuple(
         ReviewTestCase(
             case_id=f"CG-{index:03d}",

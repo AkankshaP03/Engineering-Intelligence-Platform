@@ -126,6 +126,8 @@ Each signal is reported separately, so reviewers can weigh them and so each one 
 | Direct test call | A recognized test function calls an imported, changed top-level function | That the test asserts on the changed behavior |
 | One/two-hop call path | Test → imported function(s) → changed function, each hop by import plus simple-name call | Runtime reachability through dynamic dispatch |
 | Declaration import | A test imports a changed top-level class or function by name | That the import is used |
+| Package export | A test reaches a changed declaration through a package re-export (`from pkg import X`, or `import pkg` then `pkg.X`), resolved through explicit, aliased, and `*` re-exports | That the test exercises the changed part of `X` |
+| Broad impact | A changed declaration is reachable via package exports from more than 10 test files; one "run the full suite" case replaces per-file cases | That every one of those tests is affected |
 | Module import | A test imports a module whose bytes changed | Any use of the changed code |
 | API route | A literal route decorator (`@router.get("/x")`) is attached to a changed handler | That the route is registered at runtime |
 | Documentation reference | A Markdown/RST code span names a changed declaration (qualified, or unambiguous short name) | That the prose is inaccurate |
@@ -168,7 +170,27 @@ The API is a local service: keep it on `127.0.0.1`. Token rotation, OIDC, and au
 
 ## Evaluation
 
-Every signal is measured on labeled fixtures before it ships, and fixture results are kept as regression baselines.
+### Real pull requests
+
+ChangeGuard is scored on **30 merged PRs** from `psf/requests`, `pallets/flask`, and `encode/httpx`. The PR's own test edits are **held out**: tests are restored to their merge-base content, so ChangeGuard sees only the source change. Ground truth is the existing test files the author then edited. Full method and per-PR results: [docs/evaluation/real-prs.md](docs/evaluation/real-prs.md).
+
+| | Baseline | + package exports, broad cap |
+|---|---:|---:|
+| Recall (edited tests found) | 0.30 | **0.40** |
+| Edit precision (lower bound) | 0.50 | 0.38 |
+| PRs with at least one correct test | 13/29 | **18/29** |
+| `encode/httpx` recall | 0/15 | 5/15 |
+| PRs flagged "run the full suite" | — | 5/30 |
+
+The baseline found every edited test in `requests` and none in `httpx`. The cause was that `httpx` tests use `import httpx` and `httpx.URL`, re-exported from private modules. Following package exports fixed that. It also exposed hub classes such as `flask.Flask`, reachable from ~27 test files, and those now produce one suite-level case. Remaining misses (inheritance, class-level change granularity) are listed in the write-up.
+
+```sh
+PYTHONPATH=src .venv/bin/python -m engineering_intelligence.evaluation.real_prs tests/fixtures/real_prs.json
+```
+
+### Labeled fixtures
+
+Every signal is also measured on small labeled fixtures before it ships, and fixture results are kept as regression baselines.
 
 | Corpus | Signal | Precision | Recall |
 |---|---|---:|---:|
@@ -178,7 +200,7 @@ Every signal is measured on labeled fixtures before it ships, and fixture result
 | 5 labeled base/head pairs | API route candidates | 1.00 (3 TP, 0 FP) | 1.00 |
 | | Documentation candidates | 1.00 (3 TP, 0 FP) | 1.00 |
 
-These corpora are small and synthetic. They show each rule behaves as designed; they are **not** accuracy claims. Real-world validation is the next step. The first real run, on `psf/requests#7502`, already found a gap: `src/` layout packages did not resolve, so the PR's own test file was missed. The fix shipped with a regression test.
+These corpora are small and synthetic. They show each rule behaves as designed; the real-PR numbers above are the accuracy measure. The first real run, on `psf/requests#7502`, already found a gap: `src/` layout packages did not resolve, so the PR's own test file was missed. The fix shipped with a regression test.
 
 Refactors of the impact engine are checked against a golden capture of every report the suite produces; outputs must be identical.
 
@@ -243,16 +265,17 @@ docs/roadmap.md                 milestone history with measured results
 **Current limits**
 
 - Python is the only language with symbol and call analysis. Other allowlisted files appear in file-level changes.
-- Test links use static imports and simple-name calls. Attribute calls (`module.func()`), methods, fixtures, and dynamic dispatch are not resolved, so a coverage gap can be a false alarm.
+- Test links use static imports, simple-name calls, and package-export attribute reads (`pkg.X`). Methods, inheritance, fixtures, and dynamic dispatch are not resolved, so a coverage gap can be a false alarm.
+- A change to one method marks its whole class as changed, which can make widely used classes produce broad-impact cases.
 - Routes are detected from literal decorators only. Documentation links come from explicit code spans only.
 - PR review fetches full history into the cache, so very large repositories are slow on first fetch.
 - RootCause, BM25 retrieval, and Q&A are library-level and are not yet exposed through the CLI or API.
 
 **Next**
 
-1. An independently labeled corpus of real PRs, to measure per-signal precision and recall.
-2. Attribute-call and method resolution, which drive most of the coverage-gap false alarms.
-3. Summary quality evaluation on that corpus: citation validity and reviewer usefulness.
+1. Base-class following and method-level change granularity, the two largest remaining miss causes on the real-PR corpus.
+2. Diagnose the remaining no-prediction PRs and extend the corpus beyond three libraries.
+3. Summary quality evaluation on the real-PR corpus: citation validity and reviewer usefulness.
 4. Optional posting of review documents as PR comments, behind explicit approval and an audit log.
 
 The full milestone history, with test results and fixes, is in [docs/roadmap.md](docs/roadmap.md).

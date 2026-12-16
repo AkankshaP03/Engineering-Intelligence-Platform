@@ -1,0 +1,215 @@
+{
+  "description": "Merged pull requests that change both Python source and tests. Chore PRs (typos, formatting, CI, version drops, annotation sweeps, 19+ file refactors) are excluded. Selected 2026-12-16. SHAs are pinned so runs are reproducible and need no GitHub API calls.",
+  "pull_requests": [
+    {
+      "repository": "psf/requests",
+      "number": 7505,
+      "title": "Add hasattr checks for remaining protocol isinstance checks",
+      "merge_base_sha": "6f205ff422bccd5e4c4fc0b64c5f3e7df5181db6",
+      "head_sha": "8561a353cfa7bb44f90d30f5cbb3e596611f7ff1"
+    },
+    {
+      "repository": "psf/requests",
+      "number": 7502,
+      "title": "Fix `_encode_files` detection for `__getattr__`-based file wrappers",
+      "merge_base_sha": "661970d171d9c3e12e4c789c4768db647d8c4da0",
+      "head_sha": "be53ff13b12df758cba1220f48fca0be31bcf03c"
+    },
+    {
+      "repository": "psf/requests",
+      "number": 7433,
+      "title": "Fix `prepare_body` stream detection for `__getattr__`-based file wrappers",
+      "merge_base_sha": "0b401c76b6e80a4eecf3c690085b2553f6e261ca",
+      "head_sha": "ea1c36c1b1a8364e234b6ad49ea05e3261636f8a"
+    },
+    {
+      "repository": "psf/requests",
+      "number": 7328,
+      "title": "Prevent Response self-reference in redirect history",
+      "merge_base_sha": "cbce031327be4f1b4b5fd041ff4dcaa8efa2ce53",
+      "head_sha": "3ee28b806f8bc414b29f7b4561e53c161924fe66"
+    },
+    {
+      "repository": "psf/requests",
+      "number": 7315,
+      "title": "Preserve leading slashes in request path_url",
+      "merge_base_sha": "6360477c52303c9445b45fa8744b02d05a2f0905",
+      "head_sha": "cead573dedd928161ca7c402ddacbd8c8e05faee"
+    },
+    {
+      "repository": "psf/requests",
+      "number": 7309,
+      "title": "Fix malformed value parsing for Content-Type",
+      "merge_base_sha": "7407309c8a8a73aa2f4337184025d440bbedab7a",
+      "head_sha": "87d4138a89bf704eb373c7c716688ff62ea8caf0"
+    },
+    {
+      "repository": "psf/requests",
+      "number": 7205,
+      "title": "Fix empty netrc entry usage",
+      "merge_base_sha": "1b40fdd004bfc8ba5301bcf8a6908264e9b6b877",
+      "head_sha": "77f1e8c7a9296eac1aaef7fec53dd088a4e0f65b"
+    },
+    {
+      "repository": "psf/requests",
+      "number": 6963,
+      "title": "fix CVE 2024 47081: manual url parsing leads to netloc credentials leak",
+      "merge_base_sha": "7bc45877a86192af77645e156eb3744f95b47dae",
+      "head_sha": "92bab7d1142db0c807060577233568e5f7734c9b"
+    },
+    {
+      "repository": "psf/requests",
+      "number": 6655,
+      "title": "Use TLS settings in selecting connection pool",
+      "merge_base_sha": "eea3bbf9ac635f465ee6c9903dc57c677952dafd",
+      "head_sha": "c0813a2d910ea6b4f8438b91d315b8d181302356"
+    },
+    {
+      "repository": "psf/requests",
+      "number": 6644,
+      "title": "Trim excess leading path separators",
+      "merge_base_sha": "7a13c041dbef42f9f3feb14110f02626f6892e9a",
+      "head_sha": "60389df6d69ce833164696dcf36cbb43336d3426"
+    },
+    {
+      "repository": "pallets/flask",
+      "number": 6133,
+      "title": "add `app.query` route decorator",
+      "merge_base_sha": "3596b1ab61cea85edb8970e83ff61daa073facf8",
+      "head_sha": "89992954ec71b594b1b911f98977cdc8ad46a057"
+    },
+    {
+      "repository": "pallets/flask",
+      "number": 6096,
+      "title": "Fix `.partition(\":\")` usage on potential IPv6 addresses",
+      "merge_base_sha": "514fc6b3e8402e4c646d5284e97a4f0ab50a7c4b",
+      "head_sha": "7203feabf723edae0286ae5dc64fec8ac4c91735"
+    },
+    {
+      "repository": "pallets/flask",
+      "number": 5928,
+      "title": "all teardown callbacks are called despite errors",
+      "merge_base_sha": "7b0088693ece1bd3a9238a6fdf56ed8df7a4d43b",
+      "head_sha": "fbb6f0bc4c60a0bada0e03c3480d0ccf30a3c1df"
+    },
+    {
+      "repository": "pallets/flask",
+      "number": 5917,
+      "title": "fix provide_automatic_options override",
+      "merge_base_sha": "d3b78fd18a8d9e224cb9ef58a23cec9b1ffc9ce9",
+      "head_sha": "e82db2ca3a22c9614c1987392c9cfaa8c6ce99ad"
+    },
+    {
+      "repository": "pallets/flask",
+      "number": 5818,
+      "title": "pass context through dispatch methods",
+      "merge_base_sha": "adf363679da2d9a5ddc564bb2da563c7ca083916",
+      "head_sha": "6a64969009bf1898bd302e6a9633f71942523f7f"
+    },
+    {
+      "repository": "pallets/flask",
+      "number": 5799,
+      "title": "refactor stream_with_context for async views",
+      "merge_base_sha": "49b7e7bc8fb69d605719991d1c0a99fcee689053",
+      "head_sha": "9822a0351574790cb66c652fcc396ad7aa2b09d8"
+    },
+    {
+      "repository": "pallets/flask",
+      "number": 5797,
+      "title": "push preserved contexts in correct order",
+      "merge_base_sha": "5addaf833b2e8c7a616f89dd8ad5a44b07d7c000",
+      "head_sha": "53b8f08218796d95764c5252bccd8a50a173a6fb"
+    },
+    {
+      "repository": "pallets/flask",
+      "number": 5736,
+      "title": "support call template_filter without parens",
+      "merge_base_sha": "85c5d93cbd049c4bd0679c36fd1ddcae8c37b642",
+      "head_sha": "edebd3704437f19b5b137eaffe97130fe817d144"
+    },
+    {
+      "repository": "pallets/flask",
+      "number": 5637,
+      "title": "configure and check `request.trusted_hosts`",
+      "merge_base_sha": "10bdf61a0f751f3cb000f8f8ac5ac5b4bb535677",
+      "head_sha": "4f7156f2c3271613b34d04040b502b9d7ae35eb9"
+    },
+    {
+      "repository": "pallets/flask",
+      "number": 5632,
+      "title": "enable secret key rotation",
+      "merge_base_sha": "7522c4bcdb10449dc919e0ffbdebb92fe66822b5",
+      "head_sha": "e13373f838ab34027c5a80e16a6cb8262d41eab7"
+    },
+    {
+      "repository": "encode/httpx",
+      "number": 3670,
+      "title": "Update FileStream API",
+      "merge_base_sha": "f9d5e1204978c0c66666fa169edada1bf719f8ba",
+      "head_sha": "6ee7a36f3462107f618712c6ba198662b3b2c168"
+    },
+    {
+      "repository": "encode/httpx",
+      "number": 3412,
+      "title": "Handle empty zstd responses",
+      "merge_base_sha": "189fc4bcbe5f314128775dec66a616ac9a31ad48",
+      "head_sha": "3b9b2b325e5ee5f510e047c6a8775b7b45ee5a17"
+    },
+    {
+      "repository": "encode/httpx",
+      "number": 3376,
+      "title": "Just use default `safe=...` characters for `urlescape`",
+      "merge_base_sha": "544038155382473ce87b17ef2238c96e48dee700",
+      "head_sha": "68c18e383ce93b9e4fbe2923b80a834fe3e06923"
+    },
+    {
+      "repository": "encode/httpx",
+      "number": 3373,
+      "title": "Review urlescape percent-safe set, and use + behavior for form spaces.",
+      "merge_base_sha": "d293374b6603816420a2bb8e7f4fe5a5f09cbfcc",
+      "head_sha": "2221e5ab2628b04ce8dbec0aeaff859e18c59ea8"
+    },
+    {
+      "repository": "encode/httpx",
+      "number": 3367,
+      "title": "Ensure JSON representation is compact. #3363",
+      "merge_base_sha": "8e36f2bc685dfbe43cd7503bc1c422a6ed6e05a5",
+      "head_sha": "fa17a052f90af8b3cc90ffa4589adf17f5c4a663"
+    },
+    {
+      "repository": "encode/httpx",
+      "number": 3312,
+      "title": "Clarified error when header value is None",
+      "merge_base_sha": "2e01aa0075327c5c30632207e8b7a1961dda5303",
+      "head_sha": "86a258262fc0b0c20feb1daf0735b4d007c8d3b1"
+    },
+    {
+      "repository": "encode/httpx",
+      "number": 3250,
+      "title": "Improve InvalidURL error message.",
+      "merge_base_sha": "beb501fc28cb24ef7cd584159bc6ac55d2244dea",
+      "head_sha": "c6f51c73a67acc5ca664bb19285948921239f242"
+    },
+    {
+      "repository": "encode/httpx",
+      "number": 3187,
+      "title": "Resolve queryparam quoting",
+      "merge_base_sha": "be56b747350008b7b0456242691919f9086c0f32",
+      "head_sha": "0dad0d9eba4070acdfd98c4cf2799be9da299e01"
+    },
+    {
+      "repository": "encode/httpx",
+      "number": 3178,
+      "title": "add socks5h proxy support",
+      "merge_base_sha": "e9cabc8e1deb6548c5c5e2f453e343d39a2a5321",
+      "head_sha": "8b07286d060bf9c2980fc5003e0778bed82a4f4a"
+    },
+    {
+      "repository": "encode/httpx",
+      "number": 3045,
+      "title": "Fix RFC 2069 mode digest authentication",
+      "merge_base_sha": "ca51b4532a4495c38c8abf1a393dbd80099deae3",
+      "head_sha": "988d33dbb50d17a95016143348fcebce0b15a0ab"
+    }
+  ]
+}

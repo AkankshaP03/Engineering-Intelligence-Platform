@@ -16,6 +16,7 @@ from engineering_intelligence.changeguard.summary import RiskSummary
 
 _AREA_LABELS = {
     "test": "Test",
+    "broad_impact": "Broad",
     "api": "API",
     "documentation": "Docs",
     "coverage_gap": "Gap",
@@ -123,6 +124,7 @@ def render_review_document(
         ("Test files: through 1 function", len(report.test_call_path_candidates)),
         ("Test files: through 2 functions", len(report.test_call_two_hop_candidates)),
         ("Test files: imports changed declaration", len(report.symbol_test_candidates)),
+        ("Test files: uses changed declaration via package export", len(report.reexport_test_candidates)),
         ("Test files: imports changed module", len(report.test_candidates)),
         ("API routes with changed handlers", len(report.api_candidates)),
         ("Documents referencing changed declarations", len(report.documentation_candidates)),

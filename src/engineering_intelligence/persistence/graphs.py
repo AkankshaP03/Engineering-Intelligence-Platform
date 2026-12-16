@@ -17,6 +17,7 @@ from engineering_intelligence.graph.imports import (
     ModuleNode,
 )
 from engineering_intelligence.parsing.python_ast import (
+    AttributeReference,
     CallReference,
     DocumentationReference,
     ParseDiagnostic,
@@ -78,6 +79,10 @@ def _decode_graph(row: GraphIndexRow) -> CodeGraph:
                 ),
                 "routes": tuple(
                     RouteReference(**route) for route in module.get("routes", [])
+                ),
+                "attribute_references": tuple(
+                    AttributeReference(**reference)
+                    for reference in module.get("attribute_references", [])
                 ),
             }
         )

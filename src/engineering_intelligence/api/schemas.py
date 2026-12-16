@@ -120,6 +120,19 @@ class SymbolTestImpactResponse(BaseModel):
     )
 
 
+class ReexportTestImpactResponse(BaseModel):
+    test_path: str
+    export_module_path: str
+    exported_name: str
+    changed_module_path: str
+    changed_symbol: str
+    base_reference_lines: list[int]
+    head_reference_lines: list[int]
+    evidence_scope: Literal["static_package_export_resolution"] = (
+        "static_package_export_resolution"
+    )
+
+
 class TestCallImpactResponse(BaseModel):
     test_path: str
     changed_module_path: str
@@ -218,6 +231,7 @@ class ChangeImpactResponse(BaseModel):
     test_call_two_hop_candidate_count: int
     api_candidate_count: int
     documentation_candidate_count: int
+    reexport_test_candidate_count: int
     changed_files: list[FileChangeResponse]
     changed_modules: list[ModuleChangeResponse]
     changed_symbols: list[SymbolChangeResponse]
@@ -229,4 +243,5 @@ class ChangeImpactResponse(BaseModel):
     test_call_two_hop_candidates: list[TestCallTwoHopImpactResponse]
     api_candidates: list[ApiImpactResponse]
     documentation_candidates: list[DocumentationImpactResponse]
+    reexport_test_candidates: list[ReexportTestImpactResponse]
     truncated: bool
