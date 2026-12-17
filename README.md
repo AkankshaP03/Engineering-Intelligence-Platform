@@ -6,6 +6,18 @@
 
 **Evidence-grounded code intelligence for pull request review.** Point it at a GitHub pull request. It reads both revisions without running any code, traces which tests, API routes, and documents the change can reach, and writes a review checklist in which every item cites a file and line.
 
+**Results at a glance**
+
+- **Measured on 30 real merged PRs** from `psf/requests`, `pallets/flask`, and `encode/httpx`, with each PR's own test edits held out. Recall rose from **0.30 to 0.53** over two fixes found by diagnosing misses, and no PR regressed. [Method and per-PR results →](docs/evaluation/real-prs.md)
+- **Read-only GitHub integration.** Review any public PR from the CLI or from [GitHub Actions](https://github.com/AkankshaP03/Engineering-Intelligence-Platform/actions/workflows/changeguard-review.yml), with no checkout and no writes to the reviewed repository.
+- **Grounded summaries.** A pluggable summary provider (Claude by default, deterministic offline fallback) must cite review-case IDs; unknown citations are removed and counted.
+- **Built to be trusted:** 121 tests in CI, golden-output regression checks, ADRs, and an explicit security model.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/real-pr-evaluation-dark.svg">
+  <img src="docs/assets/real-pr-evaluation-light.svg" alt="ChangeGuard on 30 real pull requests: recall 0.30, 0.40, 0.53 across baseline, package exports, and class hierarchy steps; edit precision 0.50, 0.38, 0.41; PRs with a correct test 13, 18, 21 of 29." width="760">
+</picture>
+
 ```sh
 python -m engineering_intelligence.changeguard review psf/requests 7502
 ```

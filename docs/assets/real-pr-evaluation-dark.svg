@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="330" viewBox="0 0 760 330" role="img" aria-label="ChangeGuard on 30 real pull requests: recall rose from 0.30 to 0.53 across three steps; edit precision went 0.50, 0.38, 0.41.">
+<rect width="760" height="330" rx="8" fill="#0d1117"/>
+<g font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
+<text x="24" y="30" font-size="16" font-weight="600" fill="#efefef">ChangeGuard on 30 real pull requests</text>
+<text x="24" y="50" font-size="12.5" fill="#9c9c9c">Test files the PR author edited, predicted before the author touched any test (held-out method)</text>
+<rect x="540" y="22" width="10" height="10" rx="2" fill="#338ced"/>
+<text x="555" y="31" font-size="12" fill="#efefef">Recall</text>
+<rect x="626" y="22" width="10" height="10" rx="2" fill="#e76624"/>
+<text x="641" y="31" font-size="12" fill="#efefef">Edit precision</text>
+<line x1="56" x2="736" y1="272.0" y2="272.0" stroke="#4a4f57" stroke-width="1"/>
+<text x="48" y="276.0" font-size="11" text-anchor="end" fill="#9c9c9c">0.00</text>
+<line x1="56" x2="736" y1="223.5" y2="223.5" stroke="#2a2f36" stroke-width="1"/>
+<text x="48" y="227.5" font-size="11" text-anchor="end" fill="#9c9c9c">0.25</text>
+<line x1="56" x2="736" y1="175.0" y2="175.0" stroke="#2a2f36" stroke-width="1"/>
+<text x="48" y="179.0" font-size="11" text-anchor="end" fill="#9c9c9c">0.50</text>
+<line x1="56" x2="736" y1="126.5" y2="126.5" stroke="#2a2f36" stroke-width="1"/>
+<text x="48" y="130.5" font-size="11" text-anchor="end" fill="#9c9c9c">0.75</text>
+<line x1="56" x2="736" y1="78.0" y2="78.0" stroke="#2a2f36" stroke-width="1"/>
+<text x="48" y="82.0" font-size="11" text-anchor="end" fill="#9c9c9c">1.00</text>
+<path d="M122.3,272.0 V218.2 Q122.3,214.2 126.3,214.2 H164.3 Q168.3,214.2 168.3,218.2 V272.0 Z" fill="#338ced"/>
+<text x="145.3" y="207.2" font-size="12" font-weight="600" text-anchor="middle" fill="#efefef">0.30</text>
+<path d="M170.3,272.0 V179.0 Q170.3,175.0 174.3,175.0 H212.3 Q216.3,175.0 216.3,179.0 V272.0 Z" fill="#e76624"/>
+<text x="193.3" y="168.0" font-size="12" font-weight="600" text-anchor="middle" fill="#efefef">0.50</text>
+<text x="169.3" y="292.0" font-size="12.5" text-anchor="middle" fill="#efefef">Baseline</text>
+<text x="169.3" y="309.0" font-size="11.5" text-anchor="middle" fill="#9c9c9c">13/29 PRs with a correct test</text>
+<path d="M349.0,272.0 V197.6 Q349.0,193.6 353.0,193.6 H391.0 Q395.0,193.6 395.0,197.6 V272.0 Z" fill="#338ced"/>
+<text x="372.0" y="186.6" font-size="12" font-weight="600" text-anchor="middle" fill="#efefef">0.40</text>
+<path d="M397.0,272.0 V202.3 Q397.0,198.3 401.0,198.3 H439.0 Q443.0,198.3 443.0,202.3 V272.0 Z" fill="#e76624"/>
+<text x="420.0" y="191.3" font-size="12" font-weight="600" text-anchor="middle" fill="#efefef">0.38</text>
+<text x="396.0" y="292.0" font-size="12.5" text-anchor="middle" fill="#efefef">+ package exports</text>
+<text x="396.0" y="309.0" font-size="11.5" text-anchor="middle" fill="#9c9c9c">18/29 PRs with a correct test</text>
+<path d="M575.7,272.0 V172.8 Q575.7,168.8 579.7,168.8 H617.7 Q621.7,168.8 621.7,172.8 V272.0 Z" fill="#338ced"/>
+<text x="598.7" y="161.8" font-size="12" font-weight="600" text-anchor="middle" fill="#efefef">0.53</text>
+<path d="M623.7,272.0 V196.5 Q623.7,192.5 627.7,192.5 H665.7 Q669.7,192.5 669.7,196.5 V272.0 Z" fill="#e76624"/>
+<text x="646.7" y="185.5" font-size="12" font-weight="600" text-anchor="middle" fill="#efefef">0.41</text>
+<text x="622.7" y="292.0" font-size="12.5" text-anchor="middle" fill="#efefef">+ class hierarchy</text>
+<text x="622.7" y="309.0" font-size="11.5" text-anchor="middle" fill="#9c9c9c">21/29 PRs with a correct test</text>
+</g>
+</svg>

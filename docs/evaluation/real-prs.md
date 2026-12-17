@@ -42,7 +42,7 @@ PYTHONPATH=src .venv/bin/python -m engineering_intelligence.evaluation.real_prs 
 | `pallets/flask` | 5/23 | 11/23 | 11/33 |
 | `encode/httpx` | 0/15 | 5/15 | 5/17 |
 
-Per-PR results: `real-prs-baseline.json`, `real-prs-reexport.json`, and `real-prs-methods.json`. No PR lost recall at any step.
+The README chart is generated from these files by `scripts/render_evaluation_chart.py`. Per-PR results: `real-prs-baseline.json`, `real-prs-reexport.json`, and `real-prs-methods.json`. No PR lost recall at any step.
 
 ## What the baseline showed
 
