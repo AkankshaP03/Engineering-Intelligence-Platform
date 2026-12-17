@@ -94,6 +94,8 @@ export ANTHROPIC_API_KEY=...        # or an `ant auth login` profile
 
 For private repositories, export a read-only `GITHUB_TOKEN` (Contents: read, Pull requests: read).
 
+**Without cloning: see it on GitHub Actions.** [Actions → ChangeGuard review](../../actions/workflows/changeguard-review.yml) lists past runs; each run page shows the full review document, which is also attached as an artifact. Maintainers start a run with **Run workflow** and any public `owner/name` and PR number; forks can run it the same way. The workflow has read-only permissions, passes inputs through environment variables only, and writes nothing to the reviewed repository. The `claude` summary option uses the `ANTHROPIC_API_KEY` repository secret, if set.
+
 ## How it works
 
 ```mermaid
