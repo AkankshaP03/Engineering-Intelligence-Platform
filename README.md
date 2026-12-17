@@ -3,6 +3,7 @@
 [![CI](https://github.com/AkankshaP03/Engineering-Intelligence-Platform/actions/workflows/ci.yml/badge.svg)](https://github.com/AkankshaP03/Engineering-Intelligence-Platform/actions/workflows/ci.yml)
 ![Python 3.14](https://img.shields.io/badge/python-3.14-blue)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
+[![ChangeGuard review](https://github.com/AkankshaP03/Engineering-Intelligence-Platform/actions/workflows/changeguard-review.yml/badge.svg)](https://github.com/AkankshaP03/Engineering-Intelligence-Platform/actions/workflows/changeguard-review.yml)
 
 **Evidence-grounded code intelligence for pull request review.** Point it at a GitHub pull request. It reads both revisions without running any code, traces which tests, API routes, and documents the change can reach, and writes a review checklist in which every item cites a file and line.
 
@@ -10,7 +11,7 @@
 
 - **Measured on 30 real merged PRs** from `psf/requests`, `pallets/flask`, and `encode/httpx`, with each PR's own test edits held out. Recall rose from **0.30 to 0.53** over two fixes found by diagnosing misses, and no PR regressed. [Method and per-PR results →](docs/evaluation/real-prs.md)
 - **Read-only GitHub integration.** Review any public PR from the CLI or from [GitHub Actions](https://github.com/AkankshaP03/Engineering-Intelligence-Platform/actions/workflows/changeguard-review.yml), with no checkout and no writes to the reviewed repository.
-- **Grounded summaries.** A pluggable summary provider (Claude by default, deterministic offline fallback) must cite review-case IDs; unknown citations are removed and counted.
+- **Grounded summaries.** A pluggable summary provider (Claude by default, deterministic offline fallback) must cite review-case IDs; unknown citations are removed and counted. Tested with a fake client; a live-run evaluation is next.
 - **Built to be trusted:** 121 tests in CI, golden-output regression checks, ADRs, and an explicit security model.
 
 <picture>
@@ -65,7 +66,7 @@ The design rule throughout: **evidence before generation, and generation never r
 
 | Workflow | What it does | Status |
 |---|---|---|
-| **ChangeGuard** | Reviews a GitHub PR read-only: file and declaration changes; tests linked by direct calls, call paths through up to two functions, and imports; changed API route handlers; documents that reference changed code; changed code with no test link. Outputs a numbered review test-case document and an optional reviewer summary. | CLI + authenticated API |
+| **ChangeGuard** | Reviews a GitHub PR read-only: file and declaration changes; tests linked by direct calls, call paths through up to two functions, imports, package re-exports, and changed methods on classes a test reaches (including through inheritance); changed API route handlers; documents that reference changed code; changed code with no test link; one "run the full suite" case for widely used changes. Outputs a numbered review test-case document and an optional reviewer summary. | CLI, GitHub Actions, authenticated API |
 | **RepoGraph** | Builds and persists a graph per revision: Python AST facts, resolved imports, call sites, literal routes, Markdown/RST code references, and a manifest of file hashes. Includes a BM25 retrieval baseline and a citation-checked Q&A context builder. | API (graph indexing) + library |
 | **RootCause** | Correlates incidents with deployments, CI, logs, and commits by repository and revision; ranks similar past incidents and deployment leads, with explicit "not causal" labeling. | Library |
 
@@ -106,7 +107,7 @@ export ANTHROPIC_API_KEY=...        # or an `ant auth login` profile
 
 For private repositories, export a read-only `GITHUB_TOKEN` (Contents: read, Pull requests: read).
 
-**Without cloning: see it on GitHub Actions.** [Actions → ChangeGuard review](../../actions/workflows/changeguard-review.yml) lists past runs; each run page shows the full review document, which is also attached as an artifact. Maintainers start a run with **Run workflow** and any public `owner/name` and PR number; forks can run it the same way. The workflow has read-only permissions, passes inputs through environment variables only, and writes nothing to the reviewed repository. The `claude` summary option uses the `ANTHROPIC_API_KEY` repository secret, if set.
+**Without cloning: see it on GitHub Actions.** [Actions → ChangeGuard review](https://github.com/AkankshaP03/Engineering-Intelligence-Platform/actions/workflows/changeguard-review.yml) lists past runs; each run page shows the full review document, which is also attached as an artifact. Maintainers start a run with **Run workflow** and any public `owner/name` and PR number; forks can run it the same way. The workflow has read-only permissions, passes inputs through environment variables only, and writes nothing to the reviewed repository. The `claude` summary option uses the `ANTHROPIC_API_KEY` repository secret, if set.
 
 ## How it works
 
@@ -127,8 +128,8 @@ flowchart LR
 1. **Read the PR, never write to it.** Metadata comes from the GitHub REST API. Commits are fetched by SHA and `refs/pull/<n>/head`, so forks work. If the head moves during analysis, the run fails instead of reporting on the wrong commit.
 2. **Compare against the merge base**, matching the diff GitHub shows.
 3. **Read revisions from the object store.** `git cat-file --batch` reads allowlisted blobs. Size limits are enforced from tree metadata before any content is read, and every blob is re-hashed. No checkout, filters, hooks, or repository code run.
-4. **Build a graph per revision**, then compare: file manifest deltas (including exact-content renames), AST-fingerprinted declaration changes (formatting-only edits are ignored), and the impact signals below.
-5. **Derive review test cases.** Each case is one action for a reviewer: run a test file, exercise a route, re-read a document, or cover an untested change.
+4. **Build a graph per revision**, then compare: file manifest deltas (including exact-content renames), AST-fingerprinted declaration changes (formatting-only edits are ignored), and the impact signals below. Names are resolved through imports, package re-exports (explicit, aliased, `*`), and class hierarchies, each with depth bounds and cycle guards.
+5. **Derive review test cases.** Each case is one action for a reviewer: run a test file, run the full suite for a widely used change, exercise a route, re-read a document, or cover an untested change.
 6. **Summarize (optional).** The provider receives metadata only, with no file contents, and must cite case IDs. Unknown IDs are stripped and reported in the document.
 
 ## Evidence model
@@ -148,7 +149,7 @@ Each signal is reported separately, so reviewers can weigh them and so each one 
 | Documentation reference | A Markdown/RST code span names a changed declaration (qualified, or unambiguous short name) | That the prose is inaccurate |
 | Coverage gap | A changed top-level declaration has none of the test signals above | That no test covers it |
 
-Calls shadowed by local bindings (arguments, assignments) are excluded. Function-scoped imports are matched to their scope.
+Calls shadowed by local bindings (arguments, assignments) are excluded. Function-scoped imports are matched to their scope. Dunder methods (`__init__`, `__str__`) are called implicitly, so their changes stay class-level evidence. In each test case, evidence is ordered strongest first, from direct call down to module import.
 
 ## Architecture
 
@@ -158,15 +159,15 @@ A **modular monolith** ([ADR 0001](docs/adr/0001-modular-monolith.md)): one depl
 |---|---|
 | `domain` | Repository and immutable revision identity (full SHA-1/SHA-256 only) |
 | `ingestion` | Bounded snapshots from a verified checkout or the Git object store |
-| `parsing` | Python AST facts, doc code references, per-file diagnostics |
-| `graph` | Import resolution (incl. `src/` layouts) and base/head impact comparison |
+| `parsing` | Python AST facts (declarations, base classes, imports, calls, routes, test attribute reads), doc code references, per-file diagnostics |
+| `graph` | Import resolution (incl. `src/` layouts), re-export and class-hierarchy resolution, base/head impact comparison |
 | `integrations` | Read-only GitHub metadata and commit fetching |
-| `changeguard` | Review test cases, Markdown documents, summary providers, CLI |
+| `changeguard` | Review test cases (incl. broad-impact cap), Markdown documents, summary providers, CLI |
 | `persistence` | SQLAlchemy models, owner-scoped repositories/revisions/graph artifacts |
 | `api` | FastAPI service: bearer auth, repository authorization, graph and ChangeGuard endpoints |
 | `retrieval`, `qa` | BM25 baseline, bounded answer context, citation validation |
 | `rootcause` | Normalized events, incident timelines, investigation leads |
-| `evaluation` | Precision/recall/F1 and ranking metrics for labeled fixtures |
+| `evaluation` | Held-out real-PR evaluator and CLI; precision/recall/F1 and ranking metrics for labeled fixtures |
 
 Key decisions are recorded as ADRs: [modular monolith](docs/adr/0001-modular-monolith.md), [one platform, three workflows](docs/adr/0002-one-platform-three-workflows.md), [JSON graph artifacts](docs/adr/0003-json-graph-artifact.md), [read-only GitHub review and summary providers](docs/adr/0004-read-only-github-review-and-summary-provider.md).
 
@@ -177,6 +178,7 @@ Key decisions are recorded as ADRs: [modular monolith](docs/adr/0001-modular-mon
 | Repository content | Treated as untrusted data and never executed. Allowlisted suffixes; symlinks and secret-like filenames skipped; per-file, total-byte, file-count, and entry limits. |
 | Git | Fixed argument lists with no shell; global/system config and `GIT_*` overrides stripped; fsmonitor disabled; bounded output and wall time; only `https://github.com` remotes. |
 | GitHub | Read-only. The token comes from the environment and reaches Git through `GIT_CONFIG_*` variables, never argv. PR text is sanitized and marked untrusted. |
+| GitHub Actions | The review workflow runs only on manual dispatch with `contents: read`. Inputs reach the shell only through environment variables; the PR number must be digits and the repository must parse as `owner/name` before any network call. The Claude key is passed only when that provider is chosen. |
 | Model provider | Explicitly selected. Receives metadata only (paths, names, lines, labels); instructed to treat inputs as data; output validated against a JSON schema; citations verified. |
 | API | Bearer tokens (hashed, compared in constant time), fails closed when unconfigured; owner scope enforced in routes and inside persistence; server-managed checkout paths only. Loopback-only by design. |
 | Database | Parameterized ORM access; foreign keys enforced on SQLite and PostgreSQL; graph artifacts store metadata, never source bytes; versioned artifact schema. |
@@ -248,7 +250,7 @@ Interactive documentation: `http://127.0.0.1:8000/docs`. Responses bound every e
 
 | Variable | Used by | Purpose |
 |---|---|---|
-| `GITHUB_TOKEN` | CLI | Read-only token for private repositories (optional) |
+| `GITHUB_TOKEN` | CLI, evaluator | Read-only token for private repositories and higher API limits (optional; the Actions workflow uses the job token) |
 | `ANTHROPIC_API_KEY` | CLI | Claude summary provider (or an `ant auth login` profile) |
 | `EIP_SUMMARY_PROVIDER` | CLI | Default summary provider: `claude`, `offline`, `none` |
 | `EIP_CLAUDE_MODEL` | CLI | Claude model override |
@@ -259,19 +261,26 @@ Interactive documentation: `http://127.0.0.1:8000/docs`. Responses bound every e
 ## Development
 
 ```sh
-PYTHONPATH=src .venv/bin/python -m pytest -q     # 104 tests + 25 subtests, no network required
+PYTHONPATH=src .venv/bin/python -m pytest -q     # 121 tests + 25 subtests, no network required
 PYTHONPATH=src .venv/bin/alembic upgrade head    # apply migrations
+PYTHONPATH=src .venv/bin/python -m engineering_intelligence.evaluation.real_prs \
+  tests/fixtures/real_prs.json --json-out docs/evaluation/real-prs-methods.json   # real-PR evaluation (Git fetch)
+.venv/bin/python scripts/render_evaluation_chart.py .   # regenerate the README chart
 ```
 
-Tests use in-memory SQLite, temporary Git repositories, a fake GitHub transport, and a fake Claude client. CI runs the suite and the migrations on every push and pull request.
+Tests use in-memory SQLite, temporary Git repositories, a fake GitHub transport, and a fake Claude client. CI runs the suite and the migrations on every push and pull request. The real-PR evaluation needs network access and is run on demand; its pinned SHAs make results reproducible.
 
 ```text
 src/engineering_intelligence/   application packages (see Architecture)
 tests/                          unit, integration, and evaluation tests; labeled fixtures
+tests/fixtures/real_prs.json    pinned real-PR evaluation corpus
 tests/local/changeguard-test/   generated PR review documents (internal records)
 migrations/                     Alembic schema migrations
+scripts/                        maintenance scripts (evaluation chart)
+.github/workflows/              CI and the manual ChangeGuard review workflow
 docs/adr/                       architecture decision records
 docs/architecture/              system overview
+docs/evaluation/                real-PR evaluation write-up and per-PR results
 docs/learning/                  per-stage design notes with model answers
 docs/roadmap.md                 milestone history with measured results
 ```
@@ -285,13 +294,15 @@ docs/roadmap.md                 milestone history with measured results
 - A change to one method marks its whole class as changed for class-level signals, which can make widely used classes produce broad-impact cases.
 - Routes are detected from literal decorators only. Documentation links come from explicit code spans only.
 - PR review fetches full history into the cache, so very large repositories are slow on first fetch.
+- The Claude summary provider is verified against a fake client (request shape, refusal, truncation, invalid JSON); it has not yet been evaluated on live output.
+- The real-PR corpus covers three well-structured Python libraries; applications and monorepos are not yet measured.
 - RootCause, BM25 retrieval, and Q&A are library-level and are not yet exposed through the CLI or API.
 
 **Next**
 
-1. Link private helpers to the public declarations that call them, and measure whether that yields file-level hits or only broad cases.
-2. Extend the corpus beyond three libraries, including an application repository.
-3. Summary quality evaluation on the real-PR corpus: citation validity and reviewer usefulness.
+1. Live Claude summaries on the real-PR corpus, measuring citation validity and reviewer usefulness.
+2. Link private helpers to the public declarations that call them, and measure whether that yields file-level hits or only broad cases.
+3. Extend the corpus beyond three libraries, including an application repository.
 4. Optional posting of review documents as PR comments, behind explicit approval and an audit log.
 
 The full milestone history, with test results and fixes, is in [docs/roadmap.md](docs/roadmap.md).
@@ -300,5 +311,7 @@ The full milestone history, with test results and fixes, is in [docs/roadmap.md]
 
 - [Architecture overview](docs/architecture/overview.md)
 - [Architecture decision records](docs/adr/)
+- [Real-PR evaluation: method, results, and miss diagnosis](docs/evaluation/real-prs.md)
 - [GitHub PR review design notes](docs/learning/changeguard-github-pr-review.md)
 - [Design notes for each stage](docs/learning/)
+- [Milestone history](docs/roadmap.md)
